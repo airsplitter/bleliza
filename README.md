@@ -72,6 +72,40 @@ All empties are placed at the world origin. Running it again creates a second
 set of empties with `.001` names. If an exporter ignores collection instances,
 use **Object > Apply > Make Instances Real** on the instance empties.
 
+## Make real and join LODs
+
+**Object Properties > BleLIZA Object Tools > Make Real & Join LODs** works on
+the active collection (including its child collections). It makes every linked
+or instanced object real and local, then joins all meshes with the same LOD
+suffix into one object per suffix, for example `Airport_LOD0`, `Airport_LOD1`
+and `Airport_LOD2` for the collection `Airport`. The joined objects are placed
+at the world origin; every part keeps its world position.
+
+- Collection instances (for example the empties of **LOD Collections to
+  Empties**), nested instances, directly linked objects and plain mesh objects
+  are all included.
+- The LOD suffix is read from the object name, then from the name of the
+  collection the object is in, then from the instanced collection and the
+  instance empty. `Pole` in collection `Sign_LOD0` therefore joins `LOD0`.
+- Meshes without an LOD suffix are made real but not joined.
+
+Options in the dialog:
+
+- **LOD Pattern**: case-insensitive regular expression for the suffix; the
+  optional group `lod` holds the number, so `_LOD00` and `_lod0` both join `LOD0`.
+- **Reuse Materials by Name** (on): a linked material uses the local material
+  with the same name if there is one, otherwise it is made local once and that
+  copy is reused. `Name.001` duplicates are replaced by `Name` everywhere and
+  deleted. Linked images and node groups of the materials are made local the
+  same way. Slots with the same material are merged.
+- **Remove Instance Empties** (on): deletes the instance empties that were made
+  real and parent empties left without children. Instance empties that also
+  instance non-mesh objects (lights, empties) are kept.
+
+Modifiers of instanced objects are not applied; the joined mesh uses the
+original mesh data. Instances of hidden collections are not evaluated and are
+listed in the summary. Use Undo to revert.
+
 ## Place objects from scenery XML
 
 **File > Import > Scenery XML Positions (BleLIZA)**, or **Object Properties >
@@ -135,3 +169,103 @@ Render engine, samples, world, lamps, emission strengths, selection and the
 active object are restored afterwards; the add-on adds and removes a temporary
 Image Texture node in the target's materials. Cycles does not denoise bakes, so
 raise **Samples** or **Emission Scale** if the lightmap is noisy.
+
+## Claude bridge (MCP)
+
+Lets Claude Desktop or Claude Code look into the scene that is open in Blender
+and work in it: list collections, objects, LODs, materials and modifiers,
+change the selection, run BleLIZA's own tools, and (if you allow it) run Python.
+
+```
+Claude Desktop / Claude Code  ──stdio──  mcp_server.py  ──TCP 127.0.0.1:9877──  Blender (BleLIZA add-on)
+```
+
+The add-on runs a small socket server that only listens on `127.0.0.1`. Every
+command is queued and runs on Blender's main thread, so Blender stays
+responsive and nothing touches `bpy` from another thread. `mcp_server.py` ships
+inside the add-on folder and needs only the Python standard library, so
+Blender's own Python can run it; nothing has to be installed.
+
+### 1. Start the bridge in Blender
+
+Open **3D View > Sidebar (N) > BleLIZA > Claude Bridge** and press **Start
+Claude Bridge**. The panel shows the port, connected clients and the last
+command. **Edit > Preferences > Add-ons > BleLIZA** has the same settings plus
+**Start Bridge with Blender**.
+
+### 2. Connect Claude
+
+The panel's **Desktop Config** and **Code Command** buttons copy a ready-made
+config to the clipboard, with the paths of your Blender's Python and of the
+installed `mcp_server.py` filled in. Copy it again after updating Blender,
+because both paths contain the Blender version.
+
+**Claude Desktop:** open **Settings > Developer > Edit Config** (the file is
+`%APPDATA%\Claude\claude_desktop_config.json` on Windows and
+`~/Library/Application Support/Claude/claude_desktop_config.json` on macOS),
+paste the `bleliza-blender` entry into `mcpServers`, save, and restart Claude
+Desktop. On Windows it looks like this:
+
+```json
+{
+  "mcpServers": {
+    "bleliza-blender": {
+      "command": "C:\\Program Files\\Blender Foundation\\Blender 3.6\\3.6\\python\\bin\\python.exe",
+      "args": [
+        "C:\\Users\\<you>\\AppData\\Roaming\\Blender Foundation\\Blender\\3.6\\scripts\\addons\\bleliza_utilities\\mcp_server.py",
+        "--port", "9877"
+      ]
+    }
+  }
+}
+```
+
+**Claude Code:** paste the copied command into a terminal. `--scope user`
+makes it available in every project; leave it out to add it to the current
+project only:
+
+```
+claude mcp add --scope user bleliza-blender -- "C:\Program Files\Blender Foundation\Blender 3.6\3.6\python\bin\python.exe" "C:\Users\<you>\AppData\Roaming\Blender Foundation\Blender\3.6\scripts\addons\bleliza_utilities\mcp_server.py" --port 9877
+```
+
+`claude mcp list` shows whether it connected. Any other Python 3.8+ works in
+place of Blender's.
+
+### 3. Tools Claude gets
+
+| Tool | What it does |
+| --- | --- |
+| `get_scene_info` | File, scene, mode, object counts, active object and collection, units, scene custom properties |
+| `get_selection` | Selected and active object, active collection |
+| `list_collections` | Collection tree with LOD suffix, object counts, exclude/hide state, linked library |
+| `lod_report` | Groups `*_LOD<n>` collections by base name with object, vertex and triangle counts; flags missing LOD0, gaps, duplicates, empty LODs and LODs that are not lighter than the previous one |
+| `list_objects` | Filter by collection, type, name, regex, LOD, material, selected, visible; paged |
+| `get_object` | Transforms, parent, material slots, every modifier setting (incl. Geometry Nodes inputs), custom properties, mesh stats, UV maps |
+| `list_materials` / `get_material` | Materials with image textures (path, exists, size), node trees and links |
+| `list_images` | Image paths, missing files, packed state |
+| `get_viewport_screenshot` | PNG of the 3D Viewport |
+| `select_objects`, `set_active_collection` | Change the selection or the active collection |
+| `list_bleliza_operators`, `run_bleliza_operator` | Every operator this add-on registers (LOD selection, LOD import, mesh cleanup, material, texture and custom-property tools, and any added later), with their properties |
+| `execute_python` | Runs Python in Blender. Off by default |
+| `undo` | Undo or redo steps |
+
+Example asks: "Which LOD groups below `ENGM_TaxiSigns` have no LOD2?", "List
+materials whose textures are missing on disk", "Select all LOD1 objects under
+the active collection", "Set aliza_cast_shadow=1 on every object whose name
+contains `fence`".
+
+### Safety
+
+- Only connections from `127.0.0.1` are accepted, and the bridge is off until
+  you start it.
+- Before every call that changes something (selection, active collection,
+  operators, Python) an undo step is pushed, so **Ctrl+Z** or the `undo` tool
+  goes back to the state before Claude's change.
+- `run_bleliza_operator` only runs this add-on's operators.
+- `execute_python` stays refused until you tick **Allow Python Execution** in
+  the panel. With **Log Python to Text Editor** (on) every script Claude runs is
+  appended to the `BleLIZA Claude Log` text block, so you can read it in the
+  Text Editor. Python can do anything your user account can, so turn it on only
+  when you need it and save first.
+- Operator reports (the messages in Blender's status bar) are not returned,
+  only the result status, printed output and what changed in the scene.
