@@ -146,9 +146,11 @@ duplicate names (the first entry is used).
 **Target** mesh that holds the lightmap, set the options below it, then click
 **Bake Emission Lightmap**. The options are saved with the scene.
 Cycles bakes the light that emissive materials in the scene cast onto the
-target into the target's UV map (Diffuse bake with Direct and Indirect light,
-Color off), so the result is pure light without the target's own textures. The
-target's own emission is not part of its lightmap.
+target into the target's UV map (Diffuse bake with Direct and Indirect light).
+During the bake the target gets a plain white material, so the lightmap holds
+the full light that reaches it, also on parts where its own texture is dark or
+black. Unlit areas stay black, so the lightmap can be added to the texture in
+the engine. The target's own emission is not part of its lightmap.
 
 Options:
 
@@ -166,8 +168,8 @@ Options:
 - **Save To**: file for the lightmap. Empty packs the image into the `.blend`.
 
 Render engine, samples, world, lamps, emission strengths, selection and the
-active object are restored afterwards; the add-on adds and removes a temporary
-Image Texture node in the target's materials. Cycles does not denoise bakes, so
+active object are restored afterwards, and the target gets its own materials
+back. Cycles does not denoise bakes, so
 raise **Samples** or **Emission Scale** if the lightmap is noisy.
 
 ## Claude bridge (MCP)

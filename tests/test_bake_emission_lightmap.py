@@ -28,6 +28,8 @@ ground = bpy.context.object
 ground.name = "Ground"
 ground_mat = bpy.data.materials.new("Ground")
 ground_mat.use_nodes = True
+# A black surface must still receive the full light in its lightmap.
+ground_mat.node_tree.nodes["Principled BSDF"].inputs["Base Color"].default_value = (0, 0, 0, 1)
 ground.data.materials.append(ground_mat)
 
 bpy.ops.mesh.primitive_cube_add(size=0.5, location=(0, 0, 0.5))
@@ -61,8 +63,10 @@ assert scene.render.engine == 'BLENDER_EEVEE' and scene.world == world
 assert not sun.hide_render and bsdf.inputs["Emission Strength"].default_value == 20.0
 assert bpy.context.view_layer.objects.active == lamp_box
 assert set(bpy.context.selected_objects) == {lamp_box}
-assert all(n.name != "BleLIZA Lightmap Bake" for n in ground_mat.node_tree.nodes)
-print("PASS: emission bake, packed image, scene restored")
+assert ground.material_slots[0].material == ground_mat
+assert ground.material_slots[0].link == 'DATA'
+assert not any(m.name.startswith("BleLIZA Lightmap Bake") for m in bpy.data.materials)
+print("PASS: emission bake on a black surface, packed image, scene and materials restored")
 
 # A material that shows the lightmap keeps showing it after a re-bake.
 show = ground_mat.node_tree.nodes.new("ShaderNodeTexImage")
