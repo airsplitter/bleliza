@@ -2932,6 +2932,23 @@ _LIGHTMAP_SETTINGS = {
 }
 
 
+def _lightmap_bake_material(image):
+    """White diffuse material whose active Image Texture node is the bake target."""
+    mat = bpy.data.materials.new(_LIGHTMAP_TEMP_MATERIAL)
+    mat.use_nodes = True
+    nodes = mat.node_tree.nodes
+    nodes.clear()
+    diffuse = nodes.new("ShaderNodeBsdfDiffuse")
+    diffuse.inputs["Color"].default_value = (1.0, 1.0, 1.0, 1.0)
+    output = nodes.new("ShaderNodeOutputMaterial")
+    mat.node_tree.links.new(diffuse.outputs["BSDF"], output.inputs["Surface"])
+    node = nodes.new("ShaderNodeTexImage")
+    node.name = node.label = _LIGHTMAP_BAKE_NODE
+    node.image = image
+    nodes.active = node
+    return mat
+
+
 class BLELIZA_PG_lightmap_settings(bpy.types.PropertyGroup):
     __annotations__ = dict(_LIGHTMAP_SETTINGS)
 
@@ -3001,9 +3018,9 @@ class OBJECT_OT_bleliza_bake_emission_lightmap(bpy.types.Operator):
         }
         hidden_lights = []
         scaled = []
-        temp_nodes = []      # (material, node, previous active node)
-        temp_material = None
-        nodes_enabled = []
+        saved_slots = []     # (slot, link, object-level material) to restore
+        added_slot = False
+        bake_material = None
 
         try:
             scene.render.engine = 'CYCLES'
@@ -3017,22 +3034,21 @@ class OBJECT_OT_bleliza_bake_emission_lightmap(bpy.types.Operator):
             if self.emission_scale != 1.0:
                 scaled = _scale_emission_strengths(self.emission_scale)
 
-            # Cycles bakes into the active Image Texture node of every material
-            # of the target, so every material slot needs one.
-            if not any(slot.material for slot in target.material_slots):
-                temp_material = bpy.data.materials.new(_LIGHTMAP_TEMP_MATERIAL)
-                target.data.materials.append(temp_material)
-            for mat in {slot.material for slot in target.material_slots if slot.material}:
-                if not mat.use_nodes:
-                    mat.use_nodes = True
-                    nodes_enabled.append(mat)
-                nodes = mat.node_tree.nodes
-                previous = nodes.active
-                node = nodes.new("ShaderNodeTexImage")
-                node.name = node.label = _LIGHTMAP_BAKE_NODE
-                node.image = image
-                nodes.active = node
-                temp_nodes.append((mat, node, previous))
+            # Cycles' Diffuse bake without Color divides the light by the
+            # surface color, so dark parts of the target's own textures would
+            # stay dark. Bake the target with a plain white material instead,
+            # so the image holds the full light that reaches the surface.
+            # Slots are switched to object links, so other users of the mesh
+            # keep their materials.
+            bake_material = _lightmap_bake_material(image)
+            if not target.material_slots:
+                target.data.materials.append(None)
+                added_slot = True
+            for slot in target.material_slots:
+                link = slot.link
+                slot.link = 'OBJECT'
+                saved_slots.append((slot, link, slot.material))
+                slot.material = bake_material
 
             for obj in selected:
                 obj.select_set(False)
@@ -3053,17 +3069,13 @@ class OBJECT_OT_bleliza_bake_emission_lightmap(bpy.types.Operator):
         else:
             bake_error = None
         finally:
-            for mat, node, previous in temp_nodes:
-                mat.node_tree.nodes.remove(node)
-                if previous is not None:
-                    mat.node_tree.nodes.active = previous
-            for mat in nodes_enabled:
-                mat.use_nodes = False
-            if temp_material is not None:
-                index = target.data.materials.find(temp_material.name)
-                if index >= 0:
-                    target.data.materials.pop(index=index)
-                bpy.data.materials.remove(temp_material)
+            for slot, link, object_material in reversed(saved_slots):
+                slot.material = object_material
+                slot.link = link
+            if added_slot:
+                target.data.materials.pop(index=len(target.data.materials) - 1)
+            if bake_material is not None:
+                bpy.data.materials.remove(bake_material)
             for socket, value in scaled:
                 socket.default_value = value
             for obj in hidden_lights:
