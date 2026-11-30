@@ -1,4 +1,5 @@
 import bpy
+from .operators import _LIGHTMAP_SETTINGS
 
 # Custom parent panel to group our tools
 class BLELIZA_MATERIAL_PT_parent(bpy.types.Panel):
@@ -106,6 +107,17 @@ class BLELIZA_PT_object_tools(bpy.types.Panel):
         layout.operator("object.bleliza_import_files_to_collections", icon='FILE_FOLDER')
         layout.operator("object.bleliza_lod_collections_to_empties", icon='OUTLINER_OB_GROUP_INSTANCE')
         layout.operator("object.bleliza_place_from_scenery_xml", icon='WORLD')
+        layout.separator()
+
+        layout.label(text="Emission Lightmap:")
+        layout.prop(scene, "bleliza_lightmap_target", text="Target")
+        settings = scene.bleliza_lightmap
+        col = layout.column(align=True)
+        for name in _LIGHTMAP_SETTINGS:
+            col.prop(settings, name)
+        op = layout.operator("object.bleliza_bake_emission_lightmap", icon='LIGHT_SUN')
+        for name in _LIGHTMAP_SETTINGS:
+            setattr(op, name, getattr(settings, name))
         layout.separator()
 
         layout.label(text="LODs (Active Collection):")
