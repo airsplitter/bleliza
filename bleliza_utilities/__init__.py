@@ -12,10 +12,12 @@ import bpy
 import importlib
 from . import operators
 from . import ui
+from . import mcp_bridge
 
 # Force reload of submodules to ensure new classes are picked up
 importlib.reload(operators)
 importlib.reload(ui)
+importlib.reload(mcp_bridge)
 
 classes = (
     operators.OBJECT_OT_bleliza_cleanup_meshes,
@@ -125,7 +127,10 @@ def register():
         default="",
     )
 
+    mcp_bridge.register()
+
 def unregister():
+    mcp_bridge.unregister()
     bpy.types.TOPBAR_MT_file_import.remove(operators.menu_func_import_to_collections)
     for cls in reversed(classes):
         bpy.utils.unregister_class(cls)

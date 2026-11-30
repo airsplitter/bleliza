@@ -12,5 +12,9 @@ if os.path.exists('bleliza_texturetools.zip'):
 if os.path.exists(f'{zip_name}.zip'):
     os.remove(f'{zip_name}.zip')
 
-shutil.make_archive(zip_name, 'zip', '.', dir_name)
+import zipfile
+with zipfile.ZipFile(f"{zip_name}.zip", "w", zipfile.ZIP_DEFLATED) as zf:
+    for name in sorted(os.listdir(dir_name)):
+        if name.endswith(".py"):
+            zf.write(os.path.join(dir_name, name), f"{dir_name}/{name}")
 print(f"{zip_name}.zip created successfully.")
