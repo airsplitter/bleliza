@@ -1,7 +1,7 @@
 bl_info = {
     "name": "BleLIZA",
     "author": "Christoph Maschowski",
-    "version": (1, 19),
+    "version": (1, 20),
     "blender": (2, 80, 0),
     "location": "Material Properties > My Material Tools",
     "description": "Adds image texture slots, materials generation and generates a node preset layout for ALIZA",
@@ -21,6 +21,7 @@ importlib.reload(mcp_bridge)
 
 classes = (
     operators.OBJECT_OT_bleliza_cleanup_meshes,
+    operators.OBJECT_OT_bleliza_clear_custom_normals,
     operators.OBJECT_OT_bleliza_import_files_to_collections,
     operators.OBJECT_OT_bleliza_lod_collections_to_empties,
     operators.OBJECT_OT_bleliza_make_real_join_lods,

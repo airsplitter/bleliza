@@ -126,6 +126,7 @@ class BLELIZA_PT_object_tools(bpy.types.Panel):
 
         layout.label(text="Mesh Cleanup (Selected):")
         layout.operator("object.bleliza_cleanup_meshes")
+        layout.operator("object.bleliza_clear_custom_normals", icon='NORMALS_VERTEX_FACE')
         layout.separator()
         
         layout.label(text="Snap Islands:")
