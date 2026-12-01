@@ -9,12 +9,74 @@ from pathlib import Path
 from mathutils import Matrix, Quaternion, Vector
 
 
+def _clear_custom_normals(context, objects):
+    """Remove the custom split normals layer from the meshes of objects.
+
+    Each unique, editable mesh is cleared once. Blender 3.6 has no data API
+    for this, so Blender's own "Clear Custom Split Normals Data" operator runs
+    with a per-object context override (works the same in Blender 4.x).
+    Returns (cleared, already_clean) mesh counts.
+    """
+    seen = set()
+    cleared = already_clean = 0
+    for obj in objects:
+        mesh = obj.data
+        if obj.type != 'MESH' or mesh.library is not None:
+            continue
+        if mesh.as_pointer() in seen:
+            continue
+        seen.add(mesh.as_pointer())
+        if not mesh.has_custom_normals:
+            already_clean += 1
+            continue
+        with context.temp_override(object=obj, active_object=obj):
+            bpy.ops.mesh.customdata_custom_splitnormals_clear()
+        cleared += 1
+    return cleared, already_clean
+
+
+class OBJECT_OT_bleliza_clear_custom_normals(bpy.types.Operator):
+    bl_idname = "object.bleliza_clear_custom_normals"
+    bl_label = "Clear Custom Normals"
+    bl_description = (
+        "Remove custom split normals data from all selected mesh objects. "
+        "Shading falls back to the mesh's smooth/flat settings and file size shrinks"
+    )
+    bl_options = {'REGISTER', 'UNDO'}
+
+    @classmethod
+    def poll(cls, context):
+        return context.mode in {'OBJECT', 'EDIT_MESH'} and any(
+            obj.type == 'MESH' for obj in context.selected_editable_objects
+        )
+
+    def execute(self, context):
+        objects = [o for o in context.selected_editable_objects if o.type == 'MESH']
+        mode = 'EDIT' if context.mode == 'EDIT_MESH' else None
+        if mode:
+            # Edit Mode keeps its own copy of the mesh; clear the stored data.
+            bpy.ops.object.mode_set(mode='OBJECT')
+        try:
+            cleared, already_clean = _clear_custom_normals(context, objects)
+        finally:
+            if mode:
+                bpy.ops.object.mode_set(mode=mode)
+        summary = (
+            f"Custom normals cleared from {cleared} mesh(es); "
+            f"{already_clean} had none."
+        )
+        self.report({'INFO'}, summary)
+        print("[BleLIZA Clear Custom Normals] " + summary)
+        return {'FINISHED'}
+
+
 class OBJECT_OT_bleliza_cleanup_meshes(bpy.types.Operator):
     bl_idname = "object.bleliza_cleanup_meshes"
     bl_label = "Merge by Distance & Reset Vectors"
     bl_description = (
         "Select all visible geometry in selected meshes, merge vertices within "
-        "0.0001 m and reset normal vectors, then return to Object Mode"
+        "0.0001 m, reset normal vectors and clear custom normals data, then "
+        "return to Object Mode"
     )
     bl_options = {'REGISTER', 'UNDO'}
 
@@ -39,6 +101,7 @@ class OBJECT_OT_bleliza_cleanup_meshes(bpy.types.Operator):
         units = context.scene.unit_settings
         threshold = 0.0001 / (units.scale_length if units.system != 'NONE' else 1.0)
         counts = []
+        cleared = 0
         error = None
         try:
             if context.mode != 'OBJECT':
@@ -61,6 +124,13 @@ class OBJECT_OT_bleliza_cleanup_meshes(bpy.types.Operator):
         finally:
             if context.mode != 'OBJECT':
                 bpy.ops.object.mode_set(mode='OBJECT')
+            if error is None:
+                # Reset Vectors writes a custom split normals layer, which
+                # bloats the file. Drop it now that the normals are default.
+                try:
+                    cleared = _clear_custom_normals(context, meshes)[0]
+                except RuntimeError as exc:
+                    error = str(exc)
             for obj in meshes:
                 obj.select_set(False)
             for obj in selected:
@@ -76,7 +146,8 @@ class OBJECT_OT_bleliza_cleanup_meshes(bpy.types.Operator):
         summary = (
             f"{len(meshes)} mesh object(s), {len(counts)} unique mesh(es); "
             f"{removed} vertices merged at 0.0001 m; "
-            + ("cleanup incomplete" if error else "normal vectors reset")
+            + ("cleanup incomplete" if error else
+               f"normal vectors reset; custom normals cleared from {cleared} mesh(es)")
             + f"; {len(selected) - len(meshes)} object(s) skipped."
         )
         if error:
