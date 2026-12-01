@@ -20,6 +20,23 @@ selected mesh objects, like Blender's *Mesh Data > Clear Custom Split Normals
 Data* but for the whole selection at once. Shared mesh data is cleared once;
 non-mesh and linked read-only objects are skipped. Works in Object and Edit Mode.
 
+### Batch cleanup of many .blend files
+
+`scripts/batch_clean_normals.py` runs the same merge by distance, reset vectors
+and clear custom normals on every mesh in every `.blend` file of a folder,
+headless and without the add-on installed. On Windows, edit the paths in
+`scripts/batch_clean_normals.bat` and double-click it, or run:
+
+```
+blender.exe -b --factory-startup --python scripts\batch_clean_normals.py -- --input D:\scenes --output D:\scenes_clean --recursive
+```
+
+Use `--dry-run` first to get a report without saving, `--output DIR` to write
+cleaned copies (originals untouched; a stopped run can be restarted and skips
+finished files), or `--in-place` to overwrite with a `.blend1` backup. A CSV
+report lists per file the meshes, custom normals cleared, vertices merged and
+the size before and after. A file that fails is logged and the run continues.
+
 ## Import files to collections
 
 **File > Import > Directory to Collections (BleLIZA)**, or **Object Properties >
