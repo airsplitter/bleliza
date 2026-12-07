@@ -53,13 +53,16 @@ scene.bleliza_lightmap_target = ground
 assert op.poll()
 assert scene.bleliza_lightmap.resolution == 1024 and scene.bleliza_lightmap.emission_only
 
-common = dict(resolution=32, samples=8, margin=2)
+common = dict(resolution=32, samples=8, margin=2, denoise=False)
+scene.cycles.samples = 7
+scene.cycles.diffuse_bounces = 5
 assert op(**common) == {'FINISHED'}
 image = bpy.data.images["Ground_Lightmap"]
 assert image.packed_file is not None
 lit = brightness(image)
 assert lit > 0.05, lit
 assert scene.render.engine == 'BLENDER_EEVEE' and scene.world == world
+assert scene.cycles.samples == 7 and scene.cycles.diffuse_bounces == 5
 assert not sun.hide_render and bsdf.inputs["Emission Strength"].default_value == 20.0
 assert bpy.context.view_layer.objects.active == lamp_box
 assert set(bpy.context.selected_objects) == {lamp_box}
@@ -81,12 +84,83 @@ assert op(emission_only=False, emission_scale=0.0, **common) == {'FINISHED'}
 assert brightness(bpy.data.images["Ground_Lightmap"]) > 0.05
 print("PASS: world and lamps included when Emission Only is off")
 
+# Denoising keeps the light; Light Range leaves out the far emitter.
+assert op(**dict(common, denoise=True)) == {'FINISHED'}
+assert brightness(bpy.data.images["Ground_Lightmap"]) > 0.05
+assert "BleLIZA Lightmap Denoise" not in bpy.data.scenes
+lamp_box.location.x = 100.0
+assert op(light_range=10.0, **common) == {'FINISHED'}
+assert brightness(bpy.data.images["Ground_Lightmap"]) < 1e-4
+assert not lamp_box.hide_render
+lamp_box.location.x = 0.0
+print("PASS: denoise, light range, Cycles settings restored")
+
+# Limit to Collections: only the chosen collections (and the target) take part.
+lamps = bpy.data.collections.new("Lamps")
+other = bpy.data.collections.new("Other")
+scene.collection.children.link(lamps)
+scene.collection.children.link(other)
+lamps.objects.link(lamp_box)
+limit = scene.bleliza_lightmap.collections
+limit.add().collection = other
+assert op(**common) == {'FINISHED'}
+assert brightness(bpy.data.images["Ground_Lightmap"]) < 1e-4
+assert not lamp_box.hide_render
+limit.add().collection = lamps
+assert op(**common) == {'FINISHED'}
+assert brightness(bpy.data.images["Ground_Lightmap"]) > 0.05
+# A chosen collection that is only instanced by an empty still lights the target.
+scene.collection.children.unlink(lamps)
+instancer = bpy.data.objects.new("LampsInstance", None)
+instancer.instance_type = 'COLLECTION'
+instancer.instance_collection = lamps
+other.objects.link(instancer)
+limit.clear()
+limit.add().collection = lamps
+assert op(**common) == {'FINISHED'}
+assert brightness(bpy.data.images["Ground_Lightmap"]) > 0.05
+assert not instancer.hide_render
+limit.clear()
+
+# Override Lamps: a 0 W lamp inside an instanced collection lights the target.
+glow.node_tree.nodes["Principled BSDF"].inputs["Emission Strength"].default_value = 0.0
+dark = bpy.data.lights.new("Dark", 'POINT')
+dark.energy = 0.0
+dark_obj = bpy.data.objects.new("DarkLamp", dark)
+dark_obj.location = (0, 0, 1)
+lamps.objects.link(dark_obj)
+assert op(**common) == {'FINISHED'}
+assert brightness(bpy.data.images["Ground_Lightmap"]) < 1e-4
+assert op(override_lamps=True, lamp_power=500.0, **common) == {'FINISHED'}
+assert brightness(bpy.data.images["Ground_Lightmap"]) > 0.05
+assert dark.energy == 0.0
+# The original lamp adds nothing: only the override power counts.
+dark.energy = 5000.0
+assert op(override_lamps=True, lamp_power=0.0, **common) == {'FINISHED'}
+assert brightness(bpy.data.images["Ground_Lightmap"]) < 1e-4
+assert not instancer.hide_render and dark.energy == 5000.0
+assert not any(c.name.endswith(" (bake)") for c in bpy.data.collections)
+assert "BleLIZA Lightmap Lamps (temporary)" not in bpy.data.collections
+assert not any(o.name.startswith("BleLIZA Bake Lamp") for o in bpy.data.objects)
+glow.node_tree.nodes["Principled BSDF"].inputs["Emission Strength"].default_value = 20.0
+bpy.data.objects.remove(dark_obj)
+print("PASS: override lamps in instanced collections")
+
+scene.collection.children.link(lamps)
+bpy.data.objects.remove(instancer)
+print("PASS: limit to collections, instanced collections")
+
 with tempfile.TemporaryDirectory() as tmp:
-    out = Path(tmp) / "ground_lm"
-    assert op(filepath=str(out), float_buffer=True, image_name="GroundLM", **common) == {'FINISHED'}
+    assert op(save_folder=tmp, file_name="ground_lm.png", float_buffer=True,
+              image_name="GroundLM", **common) == {'FINISHED'}
     saved = bpy.data.images["GroundLM"]
     assert (Path(tmp) / "ground_lm.exr").exists() and saved.source == 'FILE' and saved.is_float
     print("PASS: float lightmap saved as OpenEXR")
+    assert op(save_folder=tmp, file_name="lightmap-bake.png", **common) == {'FINISHED'}
+    assert (Path(tmp) / "lightmap-bake.png").exists()
+    assert op(save_folder=tmp, **common) == {'FINISHED'}
+    assert (Path(tmp) / "Ground_Lightmap.png").exists()
+    print("PASS: file name with extension, empty file name uses image name")
 
 empty_target = bpy.data.objects.new("NoUV", bpy.data.meshes.new("NoUV"))
 scene.collection.objects.link(empty_target)

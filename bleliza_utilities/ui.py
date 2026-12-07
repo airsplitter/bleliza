@@ -115,6 +115,15 @@ class BLELIZA_PT_object_tools(bpy.types.Panel):
         col = layout.column(align=True)
         for name in _LIGHTMAP_SETTINGS:
             col.prop(settings, name)
+
+        box = layout.box()
+        box.label(text="Limit to Collections (empty = whole scene):")
+        for index, item in enumerate(settings.collections):
+            row = box.row(align=True)
+            row.prop(item, "collection", text="")
+            row.operator("object.bleliza_lightmap_collection_remove",
+                         text="", icon='X').index = index
+        box.operator("object.bleliza_lightmap_collection_add", icon='ADD')
         op = layout.operator("object.bleliza_bake_emission_lightmap", icon='LIGHT_SUN')
         for name in _LIGHTMAP_SETTINGS:
             setattr(op, name, getattr(settings, name))

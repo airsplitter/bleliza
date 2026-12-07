@@ -189,21 +189,57 @@ Options:
 
 - **Image Name**: empty means `<target>_Lightmap`. An existing image with this
   name is replaced, and materials that already show it switch to the new bake.
-- **Resolution**, **UV Map** (empty means the active render UV map),
-  **Samples** and **Margin**.
+- **Resolution**, **UV Map** (empty means the active render UV map) and
+  **Margin**.
+- **Samples** (64) and **Denoise** (on): the bake is denoised afterwards with
+  OpenImageDenoise (the compositor's Denoise node), so 32 to 128 samples are
+  usually enough. Bake time grows with samples times pixels.
+- **Bounces** (2): how often light may bounce. Fewer is faster; 0 bakes only
+  direct light. Glass still lets light through.
+- **Use GPU** (on): bakes on the GPU chosen in **Preferences > System > Cycles
+  Render Devices**, otherwise on the CPU.
+- **Limit to Collections** (empty = whole scene): with one or more collections
+  added, only their objects (child collections included) and the target take
+  part in the bake; everything else, emitters and lamps included, is left out.
+  An empty that instances a chosen collection (for example one made by
+  **LOD Collections to Empties**) takes part too, so a linked collection can be
+  added directly.
+  **Add Collection** starts with the active collection.
+- **Light Range** (0 = off): objects whose geometry is farther than this from
+  the target, emitters included, are left out of the bake, so Cycles loads less
+  of a large scene. A collection instance counts as one object.
 - **Emission Only** (on): the world and all lamps are switched off during the
   bake, so only emissive materials light the target. Lamps inside collection
   instances or linked from another file cannot be switched off and still count.
-- **Emission Scale**: multiplies every material's emission strength during the
-  bake. Strengths that are driven by node links stay unchanged.
+- **Override Lamps** (off), **Lamp Power** (100 W) and **Lamp Radius**: every
+  point, spot and area lamp in the bake, also inside linked collections and
+  collection instances, is baked as a temporary local copy with this power and
+  radius, keeping its own color and spot shape, even with Emission
+  Only on. Useful when imported lamps have 0 W. Lamps left out by Limit to
+  Collections or Light Range, disabled in renders or hidden in the viewport are
+  skipped, and sun lamps are not changed. The original lamps add nothing, so
+  every lamp shines with exactly this power: a collection instance that holds
+  lamps is swapped during the bake for an instance of a local copy of its
+  collection without them. Only a linked lamp placed directly in the scene
+  (not in a collection instance) keeps its own power; the report says so.
+- **Emission Scale**: multiplies the emitted light. With Emission Only on, the
+  baked light itself is multiplied, which is the same thing and also covers
+  materials in linked collections. With Emission Only off, every local
+  material's emission strength is multiplied during the bake instead (linked
+  materials and strengths driven by node links stay unchanged).
 - **32-bit Float (HDR)**: keeps light brighter than 1.0; saved as OpenEXR
   instead of PNG.
-- **Save To**: file for the lightmap. Empty packs the image into the `.blend`.
+- **Save Folder** and **File Name**: where the lightmap is saved, for example
+  `//textures/` and `lightmap-bake`. The extension is always `.png`, or `.exr`
+  with 32-bit Float, whatever extension is typed. An empty File Name uses the
+  image name; an empty Save Folder uses the folder of the `.blend`. With both
+  empty the image is packed into the `.blend`. The bake is refused up front if
+  the path cannot be used, so no bake time is lost.
 
-Render engine, samples, world, lamps, emission strengths, selection and the
-active object are restored afterwards, and the target gets its own materials
-back. Cycles does not denoise bakes, so
-raise **Samples** or **Emission Scale** if the lightmap is noisy.
+Render engine, Cycles settings, world, lamps, objects left out by Light Range,
+emission strengths, selection and the active object are restored afterwards,
+and the target gets its own materials back. The report and the system console
+show the device and the bake time.
 
 ## Claude bridge (MCP)
 
