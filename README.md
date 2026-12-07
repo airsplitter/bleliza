@@ -191,6 +191,9 @@ Options:
 - **Limit to Collections** (empty = whole scene): with one or more collections
   added, only their objects (child collections included) and the target take
   part in the bake; everything else, emitters and lamps included, is left out.
+  An empty that instances a chosen collection (for example one made by
+  **LOD Collections to Empties**) takes part too, so a linked collection can be
+  added directly.
   **Add Collection** starts with the active collection.
 - **Light Range** (0 = off): objects whose geometry is farther than this from
   the target, emitters included, are left out of the bake, so Cycles loads less
@@ -198,8 +201,11 @@ Options:
 - **Emission Only** (on): the world and all lamps are switched off during the
   bake, so only emissive materials light the target. Lamps inside collection
   instances or linked from another file cannot be switched off and still count.
-- **Emission Scale**: multiplies every material's emission strength during the
-  bake. Strengths that are driven by node links stay unchanged.
+- **Emission Scale**: multiplies the emitted light. With Emission Only on, the
+  baked light itself is multiplied, which is the same thing and also covers
+  materials in linked collections. With Emission Only off, every local
+  material's emission strength is multiplied during the bake instead (linked
+  materials and strengths driven by node links stay unchanged).
 - **32-bit Float (HDR)**: keeps light brighter than 1.0; saved as OpenEXR
   instead of PNG.
 - **Save Folder** and **File Name**: where the lightmap is saved, for example

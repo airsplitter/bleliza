@@ -3241,13 +3241,56 @@ class OBJECT_OT_bleliza_lightmap_collection_remove(bpy.types.Operator):
 
 def _objects_outside_collections(scene, target, collections):
     """Scene objects that are in none of the collections (child collections
-    included). The target always takes part."""
+    included). The target always takes part, and so does an empty that
+    instances one of the collections (or a collection holding one of them),
+    so linked collections can be chosen directly."""
+    chosen = set(collections)
+    for coll in collections:
+        chosen.update(coll.children_recursive)
     inside = set()
     for coll in collections:
         inside.update(coll.all_objects)
+
+    def instances_chosen(obj):
+        inst = obj.instance_collection if obj.instance_type == 'COLLECTION' else None
+        if inst is None:
+            return False
+        return inst in chosen or any(c in chosen for c in inst.children_recursive)
+
     return [obj for obj in scene.objects
-            if obj not in inside and obj != target
+            if obj not in inside and obj != target and not instances_chosen(obj)
             and obj.library is None and not obj.hide_render]
+
+
+def _pixels_array(image):
+    import numpy  # bundled with Blender
+    pixels = numpy.empty(len(image.pixels), dtype=numpy.float32)
+    image.pixels.foreach_get(pixels)
+    return pixels.reshape(-1, 4)
+
+
+def _scale_image_rgb(image, factor):
+    pixels = _pixels_array(image)
+    pixels[:, :3] *= factor
+    image.pixels.foreach_set(pixels.ravel())
+    image.update()
+
+
+def _float_to_byte_image(image):
+    """Replace a linear float image by an 8-bit sRGB copy; return the copy."""
+    import numpy
+    width, height = image.size
+    pixels = _pixels_array(image)
+    rgb = numpy.clip(pixels[:, :3], 0.0, 1.0)
+    pixels[:, :3] = numpy.where(rgb <= 0.0031308, rgb * 12.92,
+                                1.055 * numpy.power(rgb, 1.0 / 2.4) - 0.055)
+    pixels[:, 3] = 1.0
+    name = image.name
+    bpy.data.images.remove(image)
+    byte = bpy.data.images.new(name, width, height, alpha=False, float_buffer=False)
+    byte.pixels.foreach_set(pixels.ravel())
+    byte.update()
+    return byte
 
 
 class OBJECT_OT_bleliza_bake_emission_lightmap(bpy.types.Operator):
@@ -3304,8 +3347,10 @@ class OBJECT_OT_bleliza_bake_emission_lightmap(bpy.types.Operator):
             return {'CANCELLED'}
         # Bake into a fresh image; an existing image of that name is replaced
         # afterwards, so materials that show the old lightmap keep working.
+        # Always bake in 32-bit float, so nothing clips before Emission Scale
+        # and denoising; a byte image is made from it at the end.
         image = bpy.data.images.new(name + "_baking", self.resolution, self.resolution,
-                                    alpha=False, float_buffer=self.float_buffer)
+                                    alpha=False, float_buffer=True)
 
         if context.object and context.object.mode != 'OBJECT':
             bpy.ops.object.mode_set(mode='OBJECT')
@@ -3370,7 +3415,10 @@ class OBJECT_OT_bleliza_bake_emission_lightmap(bpy.types.Operator):
                     if obj.type == 'LIGHT' and not obj.hide_render and obj.library is None:
                         obj.hide_render = True
                         hidden_objects.append(obj)
-            if self.emission_scale != 1.0:
+            # With Emission Only the lightmap is linear in the emission
+            # strength, so the result is scaled after the bake instead. That
+            # also covers linked materials, which cannot be edited.
+            if self.emission_scale != 1.0 and not self.emission_only:
                 scaled = _scale_emission_strengths(self.emission_scale)
 
             # Cycles' Diffuse bake without Color divides the light by the
@@ -3433,6 +3481,8 @@ class OBJECT_OT_bleliza_bake_emission_lightmap(bpy.types.Operator):
             self.report({'ERROR'}, f"Bake failed: {bake_error}")
             return {'CANCELLED'}
         bake_seconds = time.perf_counter() - started
+        if self.emission_scale != 1.0 and self.emission_only:
+            _scale_image_rgb(image, self.emission_scale)
         denoised = ""
         if self.denoise:
             try:
@@ -3441,6 +3491,8 @@ class OBJECT_OT_bleliza_bake_emission_lightmap(bpy.types.Operator):
             except (RuntimeError, KeyError) as exc:
                 denoised = f", not denoised ({exc})"
                 print(f"[Bake Emission Lightmap] Denoise failed: {exc}")
+        if not self.float_buffer:
+            image = _float_to_byte_image(image)
         self._replace_image(image, name)
         where = self._store_image(image, save_path)
         if where is None:

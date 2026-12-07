@@ -109,8 +109,21 @@ assert not lamp_box.hide_render
 limit.add().collection = lamps
 assert op(**common) == {'FINISHED'}
 assert brightness(bpy.data.images["Ground_Lightmap"]) > 0.05
+# A chosen collection that is only instanced by an empty still lights the target.
+scene.collection.children.unlink(lamps)
+instancer = bpy.data.objects.new("LampsInstance", None)
+instancer.instance_type = 'COLLECTION'
+instancer.instance_collection = lamps
+other.objects.link(instancer)
 limit.clear()
-print("PASS: limit to collections")
+limit.add().collection = lamps
+assert op(**common) == {'FINISHED'}
+assert brightness(bpy.data.images["Ground_Lightmap"]) > 0.05
+assert not instancer.hide_render
+scene.collection.children.link(lamps)
+bpy.data.objects.remove(instancer)
+limit.clear()
+print("PASS: limit to collections, instanced collections")
 
 with tempfile.TemporaryDirectory() as tmp:
     assert op(save_folder=tmp, file_name="ground_lm.png", float_buffer=True,
