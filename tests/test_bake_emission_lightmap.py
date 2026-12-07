@@ -134,6 +134,12 @@ assert brightness(bpy.data.images["Ground_Lightmap"]) < 1e-4
 assert op(override_lamps=True, lamp_power=500.0, **common) == {'FINISHED'}
 assert brightness(bpy.data.images["Ground_Lightmap"]) > 0.05
 assert dark.energy == 0.0
+# The original lamp adds nothing: only the override power counts.
+dark.energy = 5000.0
+assert op(override_lamps=True, lamp_power=0.0, **common) == {'FINISHED'}
+assert brightness(bpy.data.images["Ground_Lightmap"]) < 1e-4
+assert not instancer.hide_render and dark.energy == 5000.0
+assert not any(c.name.endswith(" (bake)") for c in bpy.data.collections)
 assert "BleLIZA Lightmap Lamps (temporary)" not in bpy.data.collections
 assert not any(o.name.startswith("BleLIZA Bake Lamp") for o in bpy.data.objects)
 glow.node_tree.nodes["Principled BSDF"].inputs["Emission Strength"].default_value = 20.0

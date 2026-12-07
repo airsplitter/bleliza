@@ -3331,7 +3331,106 @@ def _add_lamp_copies(scene, lamps, power, radius, color):
     return collection
 
 
-def _remove_lamp_copies(collection):
+def _is_replaced_lamp(obj, drop_suns):
+    return obj.type == 'LIGHT' and (drop_suns or obj.data is None or obj.data.type != 'SUN')
+
+
+def _has_replaced_lamps(collection, drop_suns, memo, seen=frozenset()):
+    """True when the collection (children and nested instances included)
+    holds a lamp that Override Lamps replaces."""
+    if collection in memo:
+        return memo[collection]
+    if collection in seen:
+        return False
+    seen = seen | {collection}
+    found = False
+    for obj in collection.objects:
+        inst = obj.instance_collection if obj.instance_type == 'COLLECTION' else None
+        if _is_replaced_lamp(obj, drop_suns) or (
+                inst is not None and _has_replaced_lamps(inst, drop_suns, memo, seen)):
+            found = True
+            break
+    if not found:
+        found = any(_has_replaced_lamps(child, drop_suns, memo, seen)
+                    for child in collection.children)
+    memo[collection] = found
+    return found
+
+
+class _LampFreeCopies:
+    """Local stand-ins for collections that hold lamps replaced by Override
+    Lamps. Linked lamps cannot be switched off, so such a collection is
+    rebuilt as a new local collection that links the same objects and child
+    collections except those lamps; nested collection instances get local
+    stand-in empties. Collections without such lamps are used as they are."""
+
+    def __init__(self, drop_suns):
+        self.drop_suns = drop_suns
+        self.memo = {}
+        self.cache = {}
+        self.objects = []
+        self.collections = []
+
+    def has_lamps(self, collection):
+        return _has_replaced_lamps(collection, self.drop_suns, self.memo)
+
+    def stand_in(self, obj):
+        empty = bpy.data.objects.new(obj.name + " (bake)", None)
+        empty.matrix_world = obj.matrix_world
+        empty.empty_display_size = obj.empty_display_size
+        empty.instance_type = 'COLLECTION'
+        empty.instance_collection = self.collection(obj.instance_collection)
+        self.objects.append(empty)
+        return empty
+
+    def collection(self, collection):
+        if collection in self.cache:
+            return self.cache[collection]
+        if not self.has_lamps(collection):
+            self.cache[collection] = collection
+            return collection
+        mirror = bpy.data.collections.new(collection.name + " (bake)")
+        mirror.instance_offset = collection.instance_offset
+        self.collections.append(mirror)
+        self.cache[collection] = mirror
+        for obj in collection.objects:
+            if _is_replaced_lamp(obj, self.drop_suns):
+                continue
+            inst = obj.instance_collection if obj.instance_type == 'COLLECTION' else None
+            if inst is not None and self.has_lamps(inst):
+                mirror.objects.link(self.stand_in(obj))
+            else:
+                mirror.objects.link(obj)
+        for child in collection.children:
+            mirror.children.link(self.collection(child))
+        return mirror
+
+    def remove(self):
+        for obj in self.objects:
+            bpy.data.objects.remove(obj)
+        for coll in self.collections:
+            bpy.data.collections.remove(coll)
+        self.objects, self.collections = [], []
+
+
+def _replace_lamp_instancers(scene, holder, left_out, copies):
+    """Hide every collection instance in the scene that holds replaced lamps
+    and put a stand-in for it into holder. Return the hidden instancers."""
+    hidden = []
+    for obj in list(scene.objects):
+        inst = obj.instance_collection if obj.instance_type == 'COLLECTION' else None
+        if (inst is None or obj in left_out or obj.hide_render or obj.library is not None
+                or not copies.has_lamps(inst)):
+            continue
+        holder.objects.link(copies.stand_in(obj))
+        obj.hide_render = True
+        hidden.append(obj)
+    return hidden
+
+
+def _remove_lamp_copies(collection, copies=None):
+    if copies is not None:
+        copies.remove()
     for obj in list(collection.objects):
         data = obj.data
         bpy.data.objects.remove(obj)
@@ -3462,6 +3561,7 @@ class OBJECT_OT_bleliza_bake_emission_lightmap(bpy.types.Operator):
         saved_cycles = {}
         hidden_objects = []
         lamp_collection = None
+        copies = None
         lamps = []
         left_out = 0
         scaled = []
@@ -3503,7 +3603,7 @@ class OBJECT_OT_bleliza_bake_emission_lightmap(bpy.types.Operator):
                             continue
                         obj.hide_render = True
                         hidden_objects.append(obj)
-            if lamps:
+            if self.override_lamps:
                 power = self.lamp_power
                 if self.emission_only and self.emission_scale != 1.0:
                     # The baked light is multiplied by Emission Scale later;
@@ -3512,6 +3612,11 @@ class OBJECT_OT_bleliza_bake_emission_lightmap(bpy.types.Operator):
                 lamp_collection = _add_lamp_copies(
                     scene, lamps, power, self.lamp_radius,
                     tuple(self.lamp_color) if self.override_lamp_color else None)
+                # The original lamps must not shine as well: collection
+                # instances that hold lamps are swapped for lamp-free copies.
+                copies = _LampFreeCopies(drop_suns=self.emission_only)
+                hidden_objects.extend(_replace_lamp_instancers(
+                    scene, lamp_collection, set(hidden_objects), copies))
             # With Emission Only the lightmap is linear in the emission
             # strength, so the result is scaled after the bake instead. That
             # also covers linked materials, which cannot be edited.
@@ -3563,7 +3668,7 @@ class OBJECT_OT_bleliza_bake_emission_lightmap(bpy.types.Operator):
             for socket, value in scaled:
                 socket.default_value = value
             if lamp_collection is not None:
-                _remove_lamp_copies(lamp_collection)
+                _remove_lamp_copies(lamp_collection, copies)
             for obj in hidden_objects:
                 obj.hide_render = False
             scene.world = saved["world"]
@@ -3600,6 +3705,12 @@ class OBJECT_OT_bleliza_bake_emission_lightmap(bpy.types.Operator):
         details = f"{device}, {bake_seconds:.1f} s bake{denoised}"
         if self.override_lamps:
             details += f", {baked_lamps} lamp(s) at {self.lamp_power:g} W"
+            stuck = [obj for obj in scene.objects
+                     if obj.library is not None and _is_replaced_lamp(obj, self.emission_only)
+                     and not obj.hide_render]
+            if stuck:
+                details += (f", {len(stuck)} linked lamp(s) placed directly in the scene "
+                            "kept their own power")
         if left_out:
             details += f", {left_out} object(s) left out"
         msg = (f"Baked lightmap '{image.name}' for '{target.name}' "

@@ -207,8 +207,11 @@ Options:
   local copy with this power, radius and optionally color, even with Emission
   Only on. Useful when imported lamps have 0 W. Lamps left out by Limit to
   Collections or Light Range, disabled in renders or hidden in the viewport are
-  skipped, and sun lamps are not changed. A linked lamp that already has power
-  also still shines itself, since linked lamps cannot be switched off.
+  skipped, and sun lamps are not changed. The original lamps add nothing, so
+  every lamp shines with exactly this power: a collection instance that holds
+  lamps is swapped during the bake for an instance of a local copy of its
+  collection without them. Only a linked lamp placed directly in the scene
+  (not in a collection instance) keeps its own power; the report says so.
 - **Emission Scale**: multiplies the emitted light. With Emission Only on, the
   baked light itself is multiplied, which is the same thing and also covers
   materials in linked collections. With Emission Only off, every local
