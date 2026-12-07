@@ -3196,8 +3196,58 @@ def _lightmap_bake_material(image):
     return mat
 
 
+class BLELIZA_PG_lightmap_collection(bpy.types.PropertyGroup):
+    collection: bpy.props.PointerProperty(
+        name="Collection", type=bpy.types.Collection,
+        description="Collection whose objects (child collections included) take part in the bake",
+    )
+
+
 class BLELIZA_PG_lightmap_settings(bpy.types.PropertyGroup):
-    __annotations__ = dict(_LIGHTMAP_SETTINGS)
+    __annotations__ = dict(
+        _LIGHTMAP_SETTINGS,
+        collections=bpy.props.CollectionProperty(type=BLELIZA_PG_lightmap_collection),
+    )
+
+
+class OBJECT_OT_bleliza_lightmap_collection_add(bpy.types.Operator):
+    bl_idname = "object.bleliza_lightmap_collection_add"
+    bl_label = "Add Collection"
+    bl_description = "Add a collection to limit the emission lightmap bake to"
+    bl_options = {'REGISTER', 'UNDO'}
+
+    def execute(self, context):
+        item = context.scene.bleliza_lightmap.collections.add()
+        active = context.view_layer.active_layer_collection.collection
+        if active != context.scene.collection:
+            item.collection = active
+        return {'FINISHED'}
+
+
+class OBJECT_OT_bleliza_lightmap_collection_remove(bpy.types.Operator):
+    bl_idname = "object.bleliza_lightmap_collection_remove"
+    bl_label = "Remove Collection"
+    bl_description = "Remove this collection from the bake limit"
+    bl_options = {'REGISTER', 'UNDO'}
+
+    index: bpy.props.IntProperty(default=-1)
+
+    def execute(self, context):
+        items = context.scene.bleliza_lightmap.collections
+        if 0 <= self.index < len(items):
+            items.remove(self.index)
+        return {'FINISHED'}
+
+
+def _objects_outside_collections(scene, target, collections):
+    """Scene objects that are in none of the collections (child collections
+    included). The target always takes part."""
+    inside = set()
+    for coll in collections:
+        inside.update(coll.all_objects)
+    return [obj for obj in scene.objects
+            if obj not in inside and obj != target
+            and obj.library is None and not obj.hide_render]
 
 
 class OBJECT_OT_bleliza_bake_emission_lightmap(bpy.types.Operator):
@@ -3300,12 +3350,20 @@ class OBJECT_OT_bleliza_bake_emission_lightmap(bpy.types.Operator):
                 if hasattr(cycles, attr):
                     saved_cycles[attr] = getattr(cycles, attr)
                     setattr(cycles, attr, value)
+            limit = [item.collection for item in scene.bleliza_lightmap.collections
+                     if item.collection is not None]
+            if limit:
+                outside = _objects_outside_collections(scene, target, limit)
+                for obj in outside:
+                    obj.hide_render = True
+                    hidden_objects.append(obj)
+                left_out += len(outside)
             if self.light_range > 0.0:
                 far = _objects_out_of_range(context, target, self.light_range)
                 for obj in far:
                     obj.hide_render = True
                     hidden_objects.append(obj)
-                left_out = len(far)
+                left_out += len(far)
             if self.emission_only:
                 scene.world = None
                 for obj in scene.objects:
@@ -3389,7 +3447,7 @@ class OBJECT_OT_bleliza_bake_emission_lightmap(bpy.types.Operator):
             return {'CANCELLED'}
         details = f"{device}, {bake_seconds:.1f} s bake{denoised}"
         if left_out:
-            details += f", {left_out} far object(s) left out"
+            details += f", {left_out} object(s) left out"
         msg = (f"Baked lightmap '{image.name}' for '{target.name}' "
                f"(UV map '{uv_name}'; {details}), {where}.")
         print(f"[Bake Emission Lightmap] {msg}")

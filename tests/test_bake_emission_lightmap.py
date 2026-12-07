@@ -95,6 +95,23 @@ assert not lamp_box.hide_render
 lamp_box.location.x = 0.0
 print("PASS: denoise, light range, Cycles settings restored")
 
+# Limit to Collections: only the chosen collections (and the target) take part.
+lamps = bpy.data.collections.new("Lamps")
+other = bpy.data.collections.new("Other")
+scene.collection.children.link(lamps)
+scene.collection.children.link(other)
+lamps.objects.link(lamp_box)
+limit = scene.bleliza_lightmap.collections
+limit.add().collection = other
+assert op(**common) == {'FINISHED'}
+assert brightness(bpy.data.images["Ground_Lightmap"]) < 1e-4
+assert not lamp_box.hide_render
+limit.add().collection = lamps
+assert op(**common) == {'FINISHED'}
+assert brightness(bpy.data.images["Ground_Lightmap"]) > 0.05
+limit.clear()
+print("PASS: limit to collections")
+
 with tempfile.TemporaryDirectory() as tmp:
     assert op(save_folder=tmp, file_name="ground_lm.png", float_buffer=True,
               image_name="GroundLM", **common) == {'FINISHED'}

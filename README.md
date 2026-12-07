@@ -188,6 +188,10 @@ Options:
   direct light. Glass still lets light through.
 - **Use GPU** (on): bakes on the GPU chosen in **Preferences > System > Cycles
   Render Devices**, otherwise on the CPU.
+- **Limit to Collections** (empty = whole scene): with one or more collections
+  added, only their objects (child collections included) and the target take
+  part in the bake; everything else, emitters and lamps included, is left out.
+  **Add Collection** starts with the active collection.
 - **Light Range** (0 = off): objects whose geometry is farther than this from
   the target, emitters included, are left out of the bake, so Cycles loads less
   of a large scene. A collection instance counts as one object.
