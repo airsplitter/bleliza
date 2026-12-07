@@ -3020,16 +3020,6 @@ _LIGHTMAP_SETTINGS = {
                     "softer shadows",
         default=0.1, min=0.0, soft_max=10.0, unit='LENGTH',
     ),
-    "override_lamp_color": bpy.props.BoolProperty(
-        name="Override Lamp Color",
-        description="Give every lamp the color below during the bake; off keeps each "
-                    "lamp's own color",
-        default=False,
-    ),
-    "lamp_color": bpy.props.FloatVectorProperty(
-        name="Lamp Color", subtype='COLOR', size=3,
-        default=(1.0, 1.0, 1.0), min=0.0, max=1.0,
-    ),
     "margin": bpy.props.IntProperty(
         name="Margin", description="Pixels to extend the baked result past UV island borders",
         default=16, min=0, max=64,
@@ -3314,7 +3304,7 @@ def _lamp_instances(context, left_out):
     return lamps
 
 
-def _add_lamp_copies(scene, lamps, power, radius, color):
+def _add_lamp_copies(scene, lamps, power, radius):
     """Add local lamp copies in a temporary collection; return the collection."""
     collection = bpy.data.collections.new(_LIGHTMAP_LAMP_COLLECTION)
     scene.collection.children.link(collection)
@@ -3323,8 +3313,6 @@ def _add_lamp_copies(scene, lamps, power, radius, color):
         data.energy = power
         if data.type in {'POINT', 'SPOT'}:
             data.shadow_soft_size = radius
-        if color is not None:
-            data.color = color
         obj = bpy.data.objects.new(f"BleLIZA Bake Lamp {index}", data)
         obj.matrix_world = matrix
         collection.objects.link(obj)
@@ -3610,8 +3598,7 @@ class OBJECT_OT_bleliza_bake_emission_lightmap(bpy.types.Operator):
                     # keep the lamps at the chosen power.
                     power = power / self.emission_scale if self.emission_scale > 0 else 0.0
                 lamp_collection = _add_lamp_copies(
-                    scene, lamps, power, self.lamp_radius,
-                    tuple(self.lamp_color) if self.override_lamp_color else None)
+                    scene, lamps, power, self.lamp_radius)
                 # The original lamps must not shine as well: collection
                 # instances that hold lamps are swapped for lamp-free copies.
                 copies = _LampFreeCopies(drop_suns=self.emission_only)
