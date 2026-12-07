@@ -96,11 +96,16 @@ lamp_box.location.x = 0.0
 print("PASS: denoise, light range, Cycles settings restored")
 
 with tempfile.TemporaryDirectory() as tmp:
-    out = Path(tmp) / "ground_lm"
-    assert op(filepath=str(out), float_buffer=True, image_name="GroundLM", **common) == {'FINISHED'}
+    assert op(save_folder=tmp, file_name="ground_lm.png", float_buffer=True,
+              image_name="GroundLM", **common) == {'FINISHED'}
     saved = bpy.data.images["GroundLM"]
     assert (Path(tmp) / "ground_lm.exr").exists() and saved.source == 'FILE' and saved.is_float
     print("PASS: float lightmap saved as OpenEXR")
+    assert op(save_folder=tmp, file_name="lightmap-bake.png", **common) == {'FINISHED'}
+    assert (Path(tmp) / "lightmap-bake.png").exists()
+    assert op(save_folder=tmp, **common) == {'FINISHED'}
+    assert (Path(tmp) / "Ground_Lightmap.png").exists()
+    print("PASS: file name with extension, empty file name uses image name")
 
 empty_target = bpy.data.objects.new("NoUV", bpy.data.meshes.new("NoUV"))
 scene.collection.objects.link(empty_target)

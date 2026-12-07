@@ -198,7 +198,12 @@ Options:
   bake. Strengths that are driven by node links stay unchanged.
 - **32-bit Float (HDR)**: keeps light brighter than 1.0; saved as OpenEXR
   instead of PNG.
-- **Save To**: file for the lightmap. Empty packs the image into the `.blend`.
+- **Save Folder** and **File Name**: where the lightmap is saved, for example
+  `//textures/` and `lightmap-bake`. The extension is always `.png`, or `.exr`
+  with 32-bit Float, whatever extension is typed. An empty File Name uses the
+  image name; an empty Save Folder uses the folder of the `.blend`. With both
+  empty the image is packed into the `.blend`. The bake is refused up front if
+  the path cannot be used, so no bake time is lost.
 
 Render engine, Cycles settings, world, lamps, objects left out by Light Range,
 emission strengths, selection and the active object are restored afterwards,

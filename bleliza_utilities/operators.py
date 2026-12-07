@@ -3023,12 +3023,44 @@ _LIGHTMAP_SETTINGS = {
                     "Saved as OpenEXR, otherwise as PNG",
         default=False,
     ),
-    "filepath": bpy.props.StringProperty(
-        name="Save To",
-        description="File to save the lightmap to; empty packs the image into the .blend file",
-        default="", subtype='FILE_PATH',
+    "save_folder": bpy.props.StringProperty(
+        name="Save Folder",
+        description="Folder to save the lightmap in ('//' is the folder of the .blend "
+                    "file). Empty with an empty File Name packs the image into the .blend",
+        default="", subtype='DIR_PATH',
+    ),
+    "file_name": bpy.props.StringProperty(
+        name="File Name",
+        description="File name of the saved lightmap, e.g. 'lightmap-bake'. Empty uses "
+                    "the image name. The extension is set to .png, or .exr for 32-bit Float",
+        default="",
     ),
 }
+
+_IMAGE_EXTENSIONS = {".png", ".exr", ".jpg", ".jpeg", ".tga", ".tif", ".tiff", ".bmp", ".dds"}
+
+
+def _lightmap_save_path(save_folder, file_name, image_name, float_buffer):
+    """Return (absolute file path or None to pack, error message or None)."""
+    folder = save_folder.strip()
+    name = file_name.strip()
+    if not folder and not name:
+        return None, None
+    if not folder:
+        folder = "//"
+    if folder.startswith("//") and not bpy.data.filepath:
+        return None, "Save the .blend file first, or choose an absolute Save Folder."
+    folder = bpy.path.abspath(folder)
+
+    # Only the base name counts; a folder typed into the name is ignored.
+    name = re.split(r"[\\/]", name)[-1] or image_name
+    stem, ext = os.path.splitext(name)
+    if ext.lower() in _IMAGE_EXTENSIONS:
+        name = stem
+    name = re.sub(r'[<>:"|?*\x00-\x1f]', "_", name).strip(" .")
+    if not name:
+        return None, f"'{file_name}' is not a usable file name."
+    return os.path.join(folder, name + (".exr" if float_buffer else ".png")), None
 
 
 def _cycles_gpu_available(context):
@@ -3215,6 +3247,11 @@ class OBJECT_OT_bleliza_bake_emission_lightmap(bpy.types.Operator):
             uv_name = next((uv.name for uv in uv_layers if uv.active_render), uv_layers[0].name)
 
         name = self.image_name.strip() or f"{target.name}_Lightmap"
+        save_path, problem = _lightmap_save_path(
+            self.save_folder, self.file_name, name, self.float_buffer)
+        if problem:
+            self.report({'ERROR'}, problem)
+            return {'CANCELLED'}
         # Bake into a fresh image; an existing image of that name is replaced
         # afterwards, so materials that show the old lightmap keep working.
         image = bpy.data.images.new(name + "_baking", self.resolution, self.resolution,
@@ -3347,7 +3384,7 @@ class OBJECT_OT_bleliza_bake_emission_lightmap(bpy.types.Operator):
                 denoised = f", not denoised ({exc})"
                 print(f"[Bake Emission Lightmap] Denoise failed: {exc}")
         self._replace_image(image, name)
-        where = self._store_image(image)
+        where = self._store_image(image, save_path)
         if where is None:
             return {'CANCELLED'}
         details = f"{device}, {bake_seconds:.1f} s bake{denoised}"
@@ -3367,14 +3404,15 @@ class OBJECT_OT_bleliza_bake_emission_lightmap(bpy.types.Operator):
             bpy.data.images.remove(old)
         baked.name = name
 
-    def _store_image(self, image):
-        """Save or pack the baked image; return a description or None on failure."""
-        if self.filepath:
-            path = bpy.path.abspath(self.filepath)
-            ext = ".exr" if self.float_buffer else ".png"
-            if not path.lower().endswith(ext):
-                path = os.path.splitext(path)[0] + ext
-            os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+    def _store_image(self, image, path):
+        """Save the baked image to path, or pack it when path is None.
+        Return a description, or None on failure."""
+        if path:
+            try:
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+            except OSError as exc:
+                self.report({'ERROR'}, f"Baked, but could not create the folder for {path}: {exc}")
+                return None
             image.filepath_raw = path
             image.file_format = 'OPEN_EXR' if self.float_buffer else 'PNG'
             try:
