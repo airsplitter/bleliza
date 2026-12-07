@@ -53,13 +53,16 @@ scene.bleliza_lightmap_target = ground
 assert op.poll()
 assert scene.bleliza_lightmap.resolution == 1024 and scene.bleliza_lightmap.emission_only
 
-common = dict(resolution=32, samples=8, margin=2)
+common = dict(resolution=32, samples=8, margin=2, denoise=False)
+scene.cycles.samples = 7
+scene.cycles.diffuse_bounces = 5
 assert op(**common) == {'FINISHED'}
 image = bpy.data.images["Ground_Lightmap"]
 assert image.packed_file is not None
 lit = brightness(image)
 assert lit > 0.05, lit
 assert scene.render.engine == 'BLENDER_EEVEE' and scene.world == world
+assert scene.cycles.samples == 7 and scene.cycles.diffuse_bounces == 5
 assert not sun.hide_render and bsdf.inputs["Emission Strength"].default_value == 20.0
 assert bpy.context.view_layer.objects.active == lamp_box
 assert set(bpy.context.selected_objects) == {lamp_box}
@@ -80,6 +83,17 @@ print("PASS: emission only ignores world and sun, re-bake replaces image")
 assert op(emission_only=False, emission_scale=0.0, **common) == {'FINISHED'}
 assert brightness(bpy.data.images["Ground_Lightmap"]) > 0.05
 print("PASS: world and lamps included when Emission Only is off")
+
+# Denoising keeps the light; Light Range leaves out the far emitter.
+assert op(**dict(common, denoise=True)) == {'FINISHED'}
+assert brightness(bpy.data.images["Ground_Lightmap"]) > 0.05
+assert "BleLIZA Lightmap Denoise" not in bpy.data.scenes
+lamp_box.location.x = 100.0
+assert op(light_range=10.0, **common) == {'FINISHED'}
+assert brightness(bpy.data.images["Ground_Lightmap"]) < 1e-4
+assert not lamp_box.hide_render
+lamp_box.location.x = 0.0
+print("PASS: denoise, light range, Cycles settings restored")
 
 with tempfile.TemporaryDirectory() as tmp:
     out = Path(tmp) / "ground_lm"

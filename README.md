@@ -179,8 +179,18 @@ Options:
 
 - **Image Name**: empty means `<target>_Lightmap`. An existing image with this
   name is replaced, and materials that already show it switch to the new bake.
-- **Resolution**, **UV Map** (empty means the active render UV map),
-  **Samples** and **Margin**.
+- **Resolution**, **UV Map** (empty means the active render UV map) and
+  **Margin**.
+- **Samples** (64) and **Denoise** (on): the bake is denoised afterwards with
+  OpenImageDenoise (the compositor's Denoise node), so 32 to 128 samples are
+  usually enough. Bake time grows with samples times pixels.
+- **Bounces** (2): how often light may bounce. Fewer is faster; 0 bakes only
+  direct light. Glass still lets light through.
+- **Use GPU** (on): bakes on the GPU chosen in **Preferences > System > Cycles
+  Render Devices**, otherwise on the CPU.
+- **Light Range** (0 = off): objects whose geometry is farther than this from
+  the target, emitters included, are left out of the bake, so Cycles loads less
+  of a large scene. A collection instance counts as one object.
 - **Emission Only** (on): the world and all lamps are switched off during the
   bake, so only emissive materials light the target. Lamps inside collection
   instances or linked from another file cannot be switched off and still count.
@@ -190,10 +200,10 @@ Options:
   instead of PNG.
 - **Save To**: file for the lightmap. Empty packs the image into the `.blend`.
 
-Render engine, samples, world, lamps, emission strengths, selection and the
-active object are restored afterwards, and the target gets its own materials
-back. Cycles does not denoise bakes, so
-raise **Samples** or **Emission Scale** if the lightmap is noisy.
+Render engine, Cycles settings, world, lamps, objects left out by Light Range,
+emission strengths, selection and the active object are restored afterwards,
+and the target gets its own materials back. The report and the system console
+show the device and the bake time.
 
 ## Claude bridge (MCP)
 

@@ -4,6 +4,8 @@ import re
 import math
 import bmesh
 import random
+import tempfile
+import time
 import xml.etree.ElementTree as ET
 from pathlib import Path
 from mathutils import Matrix, Quaternion, Vector
@@ -2970,8 +2972,34 @@ _LIGHTMAP_SETTINGS = {
         default="",
     ),
     "samples": bpy.props.IntProperty(
-        name="Samples", description="Cycles samples; more samples mean less noise",
-        default=256, min=1, max=65536,
+        name="Samples",
+        description="Cycles samples; more samples mean less noise but a longer bake. "
+                    "With Denoise on, 32 to 128 samples are usually enough",
+        default=64, min=1, max=65536,
+    ),
+    "denoise": bpy.props.BoolProperty(
+        name="Denoise",
+        description="Remove the noise from the baked lightmap with OpenImageDenoise, "
+                    "so far fewer samples are needed",
+        default=True,
+    ),
+    "bounces": bpy.props.IntProperty(
+        name="Bounces",
+        description="Times the light may bounce off surfaces. Lower is faster; "
+                    "0 bakes only the direct light of the emissive materials",
+        default=2, min=0, max=32,
+    ),
+    "use_gpu": bpy.props.BoolProperty(
+        name="Use GPU",
+        description="Bake on the GPU set up in Preferences > System > Cycles Render "
+                    "Devices. Falls back to the CPU when no GPU is set up there",
+        default=True,
+    ),
+    "light_range": bpy.props.FloatProperty(
+        name="Light Range",
+        description="Leave out objects farther than this from the target during the "
+                    "bake, so Cycles loads less of the scene. 0 uses the whole scene",
+        default=0.0, min=0.0, soft_max=2000.0, unit='LENGTH',
     ),
     "margin": bpy.props.IntProperty(
         name="Margin", description="Pixels to extend the baked result past UV island borders",
@@ -3001,6 +3029,122 @@ _LIGHTMAP_SETTINGS = {
         default="", subtype='FILE_PATH',
     ),
 }
+
+
+def _cycles_gpu_available(context):
+    """True when Cycles has a GPU device enabled in the preferences."""
+    addon = context.preferences.addons.get("cycles")
+    if addon is None:
+        return False
+    prefs = addon.preferences
+    if getattr(prefs, "compute_device_type", 'NONE') == 'NONE':
+        return False
+    try:
+        prefs.refresh_devices()
+    except (AttributeError, RuntimeError):
+        pass
+    return any(dev.use and dev.type != 'CPU' for dev in prefs.devices)
+
+
+def _aabb_distance(min_a, max_a, min_b, max_b):
+    """Distance between two axis-aligned boxes; 0 when they overlap."""
+    return math.sqrt(sum(
+        max(0.0, min_b[i] - max_a[i], min_a[i] - max_b[i]) ** 2 for i in range(3)
+    ))
+
+
+def _world_bounds(obj, matrix):
+    corners = [matrix @ Vector(c) for c in obj.bound_box]
+    return (Vector(min(c[i] for c in corners) for i in range(3)),
+            Vector(max(c[i] for c in corners) for i in range(3)))
+
+
+def _objects_out_of_range(context, target, light_range):
+    """Scene objects whose rendered geometry is entirely farther than
+    light_range from the target. Collection instances count as their
+    instancing object, so a far-away instance empty is left out whole."""
+    depsgraph = context.evaluated_depsgraph_get()
+    t_min, t_max = _world_bounds(target, target.matrix_world)
+    nearest = {}
+    for inst in depsgraph.object_instances:
+        owner = inst.parent if inst.is_instance and inst.parent else inst.object
+        owner = owner.original
+        b_min, b_max = _world_bounds(inst.object, inst.matrix_world)
+        dist = _aabb_distance(t_min, t_max, b_min, b_max)
+        if dist < nearest.get(owner, math.inf):
+            nearest[owner] = dist
+    return [obj for obj, dist in nearest.items()
+            if dist > light_range and obj != target and obj.library is None
+            and not obj.hide_render and context.scene.objects.get(obj.name) == obj]
+
+
+def _denoise_image(image):
+    """Denoise an image in place with the compositor's Denoise node.
+
+    A temporary scene composites Image > Denoise > Composite (no render
+    layers, so nothing is rendered), saves the result to a temporary file in
+    the image's own encoding and copies the pixels back."""
+    scene = bpy.data.scenes.new("BleLIZA Lightmap Denoise")
+    width, height = image.size
+    loaded = None
+    tmp_dir = tempfile.mkdtemp(prefix="bleliza_denoise_")
+    path = os.path.join(tmp_dir, "lightmap.exr" if image.is_float else "lightmap.png")
+    try:
+        render = scene.render
+        render.engine = 'BLENDER_WORKBENCH'
+        render.resolution_x, render.resolution_y = width, height
+        render.resolution_percentage = 100
+        render.use_compositing = True
+        render.use_sequencer = False
+        settings = render.image_settings
+        if image.is_float:
+            settings.file_format = 'OPEN_EXR'
+            settings.color_depth = '32'
+        else:
+            # The byte image stores sRGB values; 'Standard' writes exactly those.
+            settings.file_format = 'PNG'
+            settings.color_depth = '8'
+            scene.view_settings.view_transform = 'Standard'
+            scene.view_settings.look = 'None'
+            scene.view_settings.exposure = 0.0
+            scene.view_settings.gamma = 1.0
+        settings.color_mode = 'RGBA'
+
+        scene.use_nodes = True
+        tree = scene.node_tree
+        tree.nodes.clear()
+        source = tree.nodes.new("CompositorNodeImage")
+        source.image = image
+        denoise = tree.nodes.new("CompositorNodeDenoise")
+        denoise.use_hdr = True
+        denoise.prefilter = 'ACCURATE'
+        composite = tree.nodes.new("CompositorNodeComposite")
+        tree.links.new(source.outputs["Image"], denoise.inputs["Image"])
+        tree.links.new(denoise.outputs["Image"], composite.inputs["Image"])
+
+        bpy.ops.render.render(scene=scene.name)
+        bpy.data.images["Render Result"].save_render(path, scene=scene)
+
+        loaded = bpy.data.images.load(path)
+        if tuple(loaded.size) != (width, height):
+            raise RuntimeError("denoised image has the wrong size")
+        import numpy  # bundled with Blender
+        pixels = numpy.empty(width * height * 4, dtype=numpy.float32)
+        loaded.pixels.foreach_get(pixels)
+        image.pixels.foreach_set(pixels)
+        image.update()
+    finally:
+        if loaded is not None:
+            bpy.data.images.remove(loaded)
+        bpy.data.scenes.remove(scene)
+        try:
+            os.remove(path)
+        except OSError:
+            pass
+        try:
+            os.rmdir(tmp_dir)
+        except OSError:
+            pass
 
 
 def _lightmap_bake_material(image):
@@ -3081,13 +3225,33 @@ class OBJECT_OT_bleliza_bake_emission_lightmap(bpy.types.Operator):
         selected = list(context.selected_objects)
         active = view_layer.objects.active
 
+        started = time.perf_counter()
         cycles = scene.cycles
         saved = {
             "engine": scene.render.engine,
-            "samples": cycles.samples,
             "world": scene.world,
         }
-        hidden_lights = []
+        # Cycles settings that make the bake faster, restored afterwards.
+        # A lightmap needs only diffuse light: few bounces and no caustics.
+        cycles_settings = {
+            "samples": self.samples,
+            "diffuse_bounces": self.bounces,
+            "glossy_bounces": min(self.bounces, 1),
+            # Light must still pass glass panes of lamps (2 surfaces each).
+            "transmission_bounces": max(self.bounces, 4),
+            "volume_bounces": 0,
+            "max_bounces": max(self.bounces, 4),
+            "caustics_reflective": False,
+            "caustics_refractive": False,
+            "use_light_tree": True,
+        }
+        device = 'CPU'
+        if self.use_gpu and _cycles_gpu_available(context):
+            device = 'GPU'
+        cycles_settings["device"] = device
+        saved_cycles = {}
+        hidden_objects = []
+        left_out = 0
         scaled = []
         saved_slots = []     # (slot, link, object-level material) to restore
         added_slot = False
@@ -3095,13 +3259,22 @@ class OBJECT_OT_bleliza_bake_emission_lightmap(bpy.types.Operator):
 
         try:
             scene.render.engine = 'CYCLES'
-            cycles.samples = self.samples
+            for attr, value in cycles_settings.items():
+                if hasattr(cycles, attr):
+                    saved_cycles[attr] = getattr(cycles, attr)
+                    setattr(cycles, attr, value)
+            if self.light_range > 0.0:
+                far = _objects_out_of_range(context, target, self.light_range)
+                for obj in far:
+                    obj.hide_render = True
+                    hidden_objects.append(obj)
+                left_out = len(far)
             if self.emission_only:
                 scene.world = None
                 for obj in scene.objects:
                     if obj.type == 'LIGHT' and not obj.hide_render and obj.library is None:
                         obj.hide_render = True
-                        hidden_lights.append(obj)
+                        hidden_objects.append(obj)
             if self.emission_scale != 1.0:
                 scaled = _scale_emission_strengths(self.emission_scale)
 
@@ -3149,10 +3322,11 @@ class OBJECT_OT_bleliza_bake_emission_lightmap(bpy.types.Operator):
                 bpy.data.materials.remove(bake_material)
             for socket, value in scaled:
                 socket.default_value = value
-            for obj in hidden_lights:
+            for obj in hidden_objects:
                 obj.hide_render = False
             scene.world = saved["world"]
-            cycles.samples = saved["samples"]
+            for attr, value in saved_cycles.items():
+                setattr(cycles, attr, value)
             scene.render.engine = saved["engine"]
             target.select_set(False)
             for obj in selected:
@@ -3163,12 +3337,26 @@ class OBJECT_OT_bleliza_bake_emission_lightmap(bpy.types.Operator):
             bpy.data.images.remove(image)
             self.report({'ERROR'}, f"Bake failed: {bake_error}")
             return {'CANCELLED'}
+        bake_seconds = time.perf_counter() - started
+        denoised = ""
+        if self.denoise:
+            try:
+                _denoise_image(image)
+                denoised = ", denoised"
+            except (RuntimeError, KeyError) as exc:
+                denoised = f", not denoised ({exc})"
+                print(f"[Bake Emission Lightmap] Denoise failed: {exc}")
         self._replace_image(image, name)
         where = self._store_image(image)
         if where is None:
             return {'CANCELLED'}
-        self.report({'INFO'}, f"Baked lightmap '{image.name}' for '{target.name}' "
-                              f"(UV map '{uv_name}'), {where}.")
+        details = f"{device}, {bake_seconds:.1f} s bake{denoised}"
+        if left_out:
+            details += f", {left_out} far object(s) left out"
+        msg = (f"Baked lightmap '{image.name}' for '{target.name}' "
+               f"(UV map '{uv_name}'; {details}), {where}.")
+        print(f"[Bake Emission Lightmap] {msg}")
+        self.report({'WARNING'} if "not denoised" in denoised else {'INFO'}, msg)
         return {'FINISHED'}
 
     def _replace_image(self, baked, name):
