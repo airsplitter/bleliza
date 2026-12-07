@@ -60,6 +60,15 @@ try:
         collection.objects.link(objs[name])
     objs["Parent"].location = (10.0, 0.0, 0.0)
     objs["EastChild"].parent = objs["Parent"]
+    # North holds a collection-instance empty in a child collection, like an
+    # LOD group; its repeated entry in the file must copy both.
+    lod_source = bpy.data.collections.new("North_LOD0")
+    lod = bpy.data.objects.new("North_LOD0", None)
+    lod.instance_type = 'COLLECTION'
+    lod.instance_collection = lod_source
+    sub.objects.link(lod)
+    lod.parent = objs["North"]
+    lod.location = (0.0, 0.0, 1.0)
     view_layer = bpy.context.view_layer
     view_layer.active_layer_collection = view_layer.layer_collection.children["Placed"]
     op = bpy.ops.object.bleliza_place_from_scenery_xml
@@ -77,7 +86,7 @@ try:
               set_altitude=True) == {'FINISHED'}
     view_layer.update()
     at_origin = objs["AtOrigin"].matrix_world
-    assert at_origin.translation.length < 1e-3 and close(at_origin.translation.z, 5.5, 1e-4)
+    assert at_origin.translation.xy.length < 1e-3 and close(at_origin.translation.z, 5.5, 1e-4)
     assert close(objs["AtOrigin"].rotation_euler.z, math.radians(90.0), 1e-5)
     north = objs["North"].matrix_world.translation
     # 0.001° of latitude at 60° N is about 111.4 m.
@@ -90,9 +99,31 @@ try:
     assert (scene["lat"], scene["lon"]) == (60.2, 11.1)
     print("PASS: origin from fields, nested group, child in world space, heading, altitude")
 
+    copy = bpy.data.objects["North.001"]
+    assert copy is not objs["North"] and copy.parent is None
+    assert set(copy.users_collection) == {placed}
+    copy_children = list(copy.children)
+    assert len(copy_children) == 1 and copy_children[0] is not lod
+    lod_copy = copy_children[0]
+    assert lod_copy.instance_collection is lod_source
+    assert set(lod_copy.users_collection) == {sub}
+    assert lod.parent is objs["North"] and list(objs["North"].children) == [lod]
+    far = copy.matrix_world.translation
+    # 61° N, 12° E is about 89.5 km north and 48.7 km east of the origin.
+    assert close(far.y, 89_500, 500) and close(far.x, 48_700, 500), far
+    assert close((lod_copy.matrix_world.translation - far).length, 1.0, 1e-3)
+    assert close(objs["North"].matrix_world.translation.y, 111.4, 0.2)
+    print("PASS: repeated name copies the empty with its children and places it")
+
     objs["North"].location = (0.0, 0.0, 3.0)
     assert op(filepath=str(xml), apply_heading=False) == {'FINISHED'}
     assert close(objs["North"].location.y, 111.4, 0.2) and objs["North"].location.z == 3.0
+    assert not any(name.startswith("North.002") or name.startswith("North_LOD0.002")
+                   for name in bpy.data.objects.keys())
+    copy.location = (0.0, 0.0, 0.0)
+    assert op(filepath=str(xml), apply_heading=False) == {'FINISHED'}
+    assert close(copy.location.y, 89_500, 500)
+    print("PASS: a second run moves the earlier copy instead of copying again")
     print("PASS: origin from scene properties, Z kept")
 
     for kwargs in ({"filepath": str(broken)},

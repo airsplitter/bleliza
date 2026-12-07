@@ -159,9 +159,19 @@ Options in the browser sidebar:
 - **Set Altitude** (off): sets Z to the file's `alt` value in metres. Off keeps
   the current Z. With `altitudeIsAgl="TRUE"`, `alt` is the height above ground.
 
+If a name appears more than once in the file, the first entry moves the
+object itself. Each later entry with that name gets a copy of the object with
+all its children (for example the LOD collection-instance empties under it),
+placed at that entry's position. Copies go into the same collections as their
+originals and share their data, so instance empties keep instancing the same
+collections (like Alt+D). A copy remembers which entry it belongs to, so
+running the operator again moves the existing copies instead of making new
+ones. To rebuild the copies, for example after changing the original's
+children, delete them and run the operator again.
+
 Parented objects are placed in world space. The summary lists names from the
-file that were not found in the active collection, invalid positions and
-duplicate names (the first entry is used).
+file that were not found in the active collection, invalid positions, and the
+copies made or moved for repeated names.
 
 ## Bake emission lightmap
 

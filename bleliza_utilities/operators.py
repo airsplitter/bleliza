@@ -979,6 +979,33 @@ def _read_scenery_objects(filepath):
     return found, unnamed
 
 
+# Custom properties on a copy made for a repeated name, so a later run moves
+# that copy again instead of making a new one.
+_COPY_OF = "bleliza_scenery_copy_of"
+_COPY_INDEX = "bleliza_scenery_copy_index"
+
+
+def _duplicate_hierarchy(obj, fallback_collection):
+    """Copy obj and all its descendants; return the copy of obj.
+
+    Each copy goes into the same collections as its original and shares its
+    data, so collection-instance empties keep instancing the same collections
+    (like Alt+D). The copy of obj keeps obj's parent.
+    """
+    def copy(original, parent_copy):
+        duplicate = original.copy()
+        collections = [c for c in original.users_collection if c.library is None]
+        for collection in collections or [fallback_collection]:
+            collection.objects.link(duplicate)
+        if parent_copy is not None:
+            duplicate.parent = parent_copy  # copy() keeps matrix_parent_inverse
+        for child in original.children:
+            copy(child, duplicate)
+        return duplicate
+
+    return copy(obj, None)
+
+
 def _origin_from_scene(scene):
     lat, lon = _parse_float(scene.get("lat")), _parse_float(scene.get("lon"))
     if lat is None or lon is None:
@@ -991,7 +1018,8 @@ class OBJECT_OT_bleliza_place_from_scenery_xml(bpy.types.Operator):
     bl_label = "Place Objects from Scenery XML"
     bl_description = (
         "Move objects of the active collection to the lat/lon position of the "
-        "SceneryObject with the same name in an MSFS scenery XML file"
+        "SceneryObject with the same name in an MSFS scenery XML file. A name "
+        "that repeats gets a copy of the object with all its children"
     )
     bl_options = {'REGISTER', 'UNDO'}
 
@@ -1109,15 +1137,20 @@ class OBJECT_OT_bleliza_place_from_scenery_xml(bpy.types.Operator):
             return {'CANCELLED'}
 
         collection = context.collection
-        objects = {obj.name: obj for obj in collection.all_objects}
+        objects, copies = {}, {}
+        for obj in collection.all_objects:
+            copy_of, index = obj.get(_COPY_OF), obj.get(_COPY_INDEX)
+            if isinstance(copy_of, str) and isinstance(index, int):
+                copies.setdefault((copy_of, index), obj)
+            else:
+                objects[obj.name] = obj
         context.view_layer.update()  # matrix_world must reflect pending edits
-        placed, not_found, invalid, duplicates, linked = [], [], [], [], []
-        seen = set()
+        placed, not_found, invalid, linked = [], [], [], []
+        duplicated, reused = [], []
+        occurrences = {}
         for name, attributes in entries:
-            if name in seen:
-                duplicates.append(name)
-                continue
-            seen.add(name)
+            # 1 for the first entry with this name, 2 for the second, ...
+            index = occurrences[name] = occurrences.get(name, 0) + 1
             obj = objects.get(name)
             if obj is None:
                 not_found.append(name)
@@ -1134,8 +1167,21 @@ class OBJECT_OT_bleliza_place_from_scenery_xml(bpy.types.Operator):
                     or (self.apply_heading and heading is None)):
                 invalid.append(name)
                 continue
+            if index > 1:
+                # A repeated name: place a copy of the whole hierarchy of the
+                # first entry's object, made on an earlier run or now.
+                target = copies.get((name, index))
+                if target is None:
+                    target = _duplicate_hierarchy(obj, collection)
+                    target[_COPY_OF], target[_COPY_INDEX] = name, index
+                    context.view_layer.update()
+                    duplicated.append(f"{name} -> {target.name}")
+                else:
+                    reused.append(target.name)
+            else:
+                target = obj
             east, north = _east_north(lat, lon, *origin)
-            self._place(context, obj, east, north, alt, heading)
+            self._place(context, target, east, north, alt, heading)
             placed.append(name)
 
         if placed and self.store_origin:
@@ -1144,7 +1190,8 @@ class OBJECT_OT_bleliza_place_from_scenery_xml(bpy.types.Operator):
         details = [f"Origin: lat {origin[0]!r}, lon {origin[1]!r}"]
         for label, names in (("Not in collection", not_found),
                              ("Invalid position", invalid),
-                             ("Duplicate in file, first entry used", duplicates),
+                             ("Repeated name, copied", duplicated),
+                             ("Repeated name, earlier copy moved", reused),
                              ("Linked object, cannot move", linked)):
             if names:
                 shown = ", ".join(names[:10]) + (f" … (+{len(names) - 10})" if len(names) > 10 else "")
