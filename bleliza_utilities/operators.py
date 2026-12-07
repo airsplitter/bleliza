@@ -3488,6 +3488,10 @@ class OBJECT_OT_bleliza_bake_emission_lightmap(bpy.types.Operator):
         if target.hide_render:
             self.report({'ERROR'}, f"Lightmap target '{target.name}' is disabled in renders.")
             return {'CANCELLED'}
+        if target.hide_select:
+            self.report({'ERROR'}, f"Lightmap target '{target.name}' is not selectable "
+                                   "(arrow icon in the Outliner).")
+            return {'CANCELLED'}
         if target.library or target.data.library:
             self.report({'ERROR'}, f"Lightmap target '{target.name}' is linked and read-only.")
             return {'CANCELLED'}
@@ -3626,12 +3630,15 @@ class OBJECT_OT_bleliza_bake_emission_lightmap(bpy.types.Operator):
                 saved_slots.append((slot, link, slot.material))
                 slot.material = bake_material
 
-            for obj in selected:
+            # The temporary collections and objects change the view layer;
+            # sync it before selecting, so the target is a valid active object.
+            view_layer.update()
+            for obj in context.selected_objects:
                 obj.select_set(False)
             target.select_set(True)
             view_layer.objects.active = target
 
-            bpy.ops.object.bake(
+            bake_args = dict(
                 type='DIFFUSE',
                 pass_filter={'DIRECT', 'INDIRECT'},
                 margin=self.margin,
@@ -3640,6 +3647,17 @@ class OBJECT_OT_bleliza_bake_emission_lightmap(bpy.types.Operator):
                 use_selected_to_active=False,
                 target='IMAGE_TEXTURES',
             )
+            # Run the bake with the target as the explicit active and only
+            # selected object, independent of the editor the button is in.
+            with context.temp_override(
+                    scene=scene, view_layer=view_layer,
+                    object=target, active_object=target,
+                    selected_objects=[target], selected_editable_objects=[target]):
+                if not bpy.ops.object.bake.poll():
+                    raise RuntimeError(
+                        f"Blender refused to bake '{target.name}' (it must be a visible, "
+                        "selectable, local mesh in Object Mode)")
+                bpy.ops.object.bake(**bake_args)
         except RuntimeError as exc:
             bake_error = exc
         else:
