@@ -201,6 +201,14 @@ Options:
 - **Emission Only** (on): the world and all lamps are switched off during the
   bake, so only emissive materials light the target. Lamps inside collection
   instances or linked from another file cannot be switched off and still count.
+- **Override Lamps** (off), **Lamp Power** (100 W), **Lamp Radius** and
+  **Override Lamp Color**: every point, spot and area lamp in the bake, also
+  inside linked collections and collection instances, is baked as a temporary
+  local copy with this power, radius and optionally color, even with Emission
+  Only on. Useful when imported lamps have 0 W. Lamps left out by Limit to
+  Collections or Light Range, disabled in renders or hidden in the viewport are
+  skipped, and sun lamps are not changed. A linked lamp that already has power
+  also still shines itself, since linked lamps cannot be switched off.
 - **Emission Scale**: multiplies the emitted light. With Emission Only on, the
   baked light itself is multiplied, which is the same thing and also covers
   materials in linked collections. With Emission Only off, every local

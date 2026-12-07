@@ -120,9 +120,28 @@ limit.add().collection = lamps
 assert op(**common) == {'FINISHED'}
 assert brightness(bpy.data.images["Ground_Lightmap"]) > 0.05
 assert not instancer.hide_render
+limit.clear()
+
+# Override Lamps: a 0 W lamp inside an instanced collection lights the target.
+glow.node_tree.nodes["Principled BSDF"].inputs["Emission Strength"].default_value = 0.0
+dark = bpy.data.lights.new("Dark", 'POINT')
+dark.energy = 0.0
+dark_obj = bpy.data.objects.new("DarkLamp", dark)
+dark_obj.location = (0, 0, 1)
+lamps.objects.link(dark_obj)
+assert op(**common) == {'FINISHED'}
+assert brightness(bpy.data.images["Ground_Lightmap"]) < 1e-4
+assert op(override_lamps=True, lamp_power=500.0, **common) == {'FINISHED'}
+assert brightness(bpy.data.images["Ground_Lightmap"]) > 0.05
+assert dark.energy == 0.0
+assert "BleLIZA Lightmap Lamps (temporary)" not in bpy.data.collections
+assert not any(o.name.startswith("BleLIZA Bake Lamp") for o in bpy.data.objects)
+glow.node_tree.nodes["Principled BSDF"].inputs["Emission Strength"].default_value = 20.0
+bpy.data.objects.remove(dark_obj)
+print("PASS: override lamps in instanced collections")
+
 scene.collection.children.link(lamps)
 bpy.data.objects.remove(instancer)
-limit.clear()
 print("PASS: limit to collections, instanced collections")
 
 with tempfile.TemporaryDirectory() as tmp:

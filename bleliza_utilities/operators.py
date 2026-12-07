@@ -3001,6 +3001,35 @@ _LIGHTMAP_SETTINGS = {
                     "bake, so Cycles loads less of the scene. 0 uses the whole scene",
         default=0.0, min=0.0, soft_max=2000.0, unit='LENGTH',
     ),
+    "override_lamps": bpy.props.BoolProperty(
+        name="Override Lamps",
+        description="Bake every point, spot and area lamp, including lamps in linked "
+                    "collections and collection instances, as a temporary copy with the "
+                    "power below. Lamps are used even with Emission Only on. Sun lamps "
+                    "are not changed",
+        default=False,
+    ),
+    "lamp_power": bpy.props.FloatProperty(
+        name="Lamp Power",
+        description="Power of every lamp during the bake when Override Lamps is on",
+        default=100.0, min=0.0, soft_max=10000.0, unit='POWER',
+    ),
+    "lamp_radius": bpy.props.FloatProperty(
+        name="Lamp Radius",
+        description="Light size of point and spot lamps during the bake; larger gives "
+                    "softer shadows",
+        default=0.1, min=0.0, soft_max=10.0, unit='LENGTH',
+    ),
+    "override_lamp_color": bpy.props.BoolProperty(
+        name="Override Lamp Color",
+        description="Give every lamp the color below during the bake; off keeps each "
+                    "lamp's own color",
+        default=False,
+    ),
+    "lamp_color": bpy.props.FloatVectorProperty(
+        name="Lamp Color", subtype='COLOR', size=3,
+        default=(1.0, 1.0, 1.0), min=0.0, max=1.0,
+    ),
     "margin": bpy.props.IntProperty(
         name="Margin", description="Pixels to extend the baked result past UV island borders",
         default=16, min=0, max=64,
@@ -3262,6 +3291,55 @@ def _objects_outside_collections(scene, target, collections):
             and obj.library is None and not obj.hide_render]
 
 
+_LIGHTMAP_LAMP_COLLECTION = "BleLIZA Lightmap Lamps (temporary)"
+
+
+def _lamp_instances(context, left_out):
+    """(light data, world matrix) of every rendered point, spot and area lamp,
+    including lamps inside collection instances. Lamps whose own object or
+    instancing object is in left_out, or disabled in renders, are skipped."""
+    depsgraph = context.evaluated_depsgraph_get()
+    lamps = []
+    for inst in depsgraph.object_instances:
+        if inst.object.type != 'LIGHT':
+            continue
+        light = inst.object.original.data
+        if light is None or light.type == 'SUN':
+            continue
+        owner = inst.parent if inst.is_instance and inst.parent else inst.object
+        owner = owner.original
+        if owner in left_out or owner.hide_render or inst.object.original.hide_render:
+            continue
+        lamps.append((light, inst.matrix_world.copy()))
+    return lamps
+
+
+def _add_lamp_copies(scene, lamps, power, radius, color):
+    """Add local lamp copies in a temporary collection; return the collection."""
+    collection = bpy.data.collections.new(_LIGHTMAP_LAMP_COLLECTION)
+    scene.collection.children.link(collection)
+    for index, (light, matrix) in enumerate(lamps):
+        data = light.copy()
+        data.energy = power
+        if data.type in {'POINT', 'SPOT'}:
+            data.shadow_soft_size = radius
+        if color is not None:
+            data.color = color
+        obj = bpy.data.objects.new(f"BleLIZA Bake Lamp {index}", data)
+        obj.matrix_world = matrix
+        collection.objects.link(obj)
+    return collection
+
+
+def _remove_lamp_copies(collection):
+    for obj in list(collection.objects):
+        data = obj.data
+        bpy.data.objects.remove(obj)
+        if data is not None and data.users == 0:
+            bpy.data.lights.remove(data)
+    bpy.data.collections.remove(collection)
+
+
 def _pixels_array(image):
     import numpy  # bundled with Blender
     pixels = numpy.empty(len(image.pixels), dtype=numpy.float32)
@@ -3383,6 +3461,8 @@ class OBJECT_OT_bleliza_bake_emission_lightmap(bpy.types.Operator):
         cycles_settings["device"] = device
         saved_cycles = {}
         hidden_objects = []
+        lamp_collection = None
+        lamps = []
         left_out = 0
         scaled = []
         saved_slots = []     # (slot, link, object-level material) to restore
@@ -3409,12 +3489,29 @@ class OBJECT_OT_bleliza_bake_emission_lightmap(bpy.types.Operator):
                     obj.hide_render = True
                     hidden_objects.append(obj)
                 left_out += len(far)
-            if self.emission_only:
-                scene.world = None
+            if self.override_lamps:
+                # Linked lamps cannot be edited, so every lamp is replaced by
+                # a local copy with the chosen settings at the same place.
+                lamps = _lamp_instances(context, set(hidden_objects))
+            if self.emission_only or self.override_lamps:
+                if self.emission_only:
+                    scene.world = None
                 for obj in scene.objects:
                     if obj.type == 'LIGHT' and not obj.hide_render and obj.library is None:
+                        if self.override_lamps and not self.emission_only \
+                                and obj.data and obj.data.type == 'SUN':
+                            continue
                         obj.hide_render = True
                         hidden_objects.append(obj)
+            if lamps:
+                power = self.lamp_power
+                if self.emission_only and self.emission_scale != 1.0:
+                    # The baked light is multiplied by Emission Scale later;
+                    # keep the lamps at the chosen power.
+                    power = power / self.emission_scale if self.emission_scale > 0 else 0.0
+                lamp_collection = _add_lamp_copies(
+                    scene, lamps, power, self.lamp_radius,
+                    tuple(self.lamp_color) if self.override_lamp_color else None)
             # With Emission Only the lightmap is linear in the emission
             # strength, so the result is scaled after the bake instead. That
             # also covers linked materials, which cannot be edited.
@@ -3465,6 +3562,8 @@ class OBJECT_OT_bleliza_bake_emission_lightmap(bpy.types.Operator):
                 bpy.data.materials.remove(bake_material)
             for socket, value in scaled:
                 socket.default_value = value
+            if lamp_collection is not None:
+                _remove_lamp_copies(lamp_collection)
             for obj in hidden_objects:
                 obj.hide_render = False
             scene.world = saved["world"]
@@ -3481,6 +3580,7 @@ class OBJECT_OT_bleliza_bake_emission_lightmap(bpy.types.Operator):
             self.report({'ERROR'}, f"Bake failed: {bake_error}")
             return {'CANCELLED'}
         bake_seconds = time.perf_counter() - started
+        baked_lamps = len(lamps)
         if self.emission_scale != 1.0 and self.emission_only:
             _scale_image_rgb(image, self.emission_scale)
         denoised = ""
@@ -3498,6 +3598,8 @@ class OBJECT_OT_bleliza_bake_emission_lightmap(bpy.types.Operator):
         if where is None:
             return {'CANCELLED'}
         details = f"{device}, {bake_seconds:.1f} s bake{denoised}"
+        if self.override_lamps:
+            details += f", {baked_lamps} lamp(s) at {self.lamp_power:g} W"
         if left_out:
             details += f", {left_out} object(s) left out"
         msg = (f"Baked lightmap '{image.name}' for '{target.name}' "
