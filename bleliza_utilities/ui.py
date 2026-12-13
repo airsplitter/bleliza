@@ -114,6 +114,8 @@ class BLELIZA_PT_object_tools(bpy.types.Panel):
         settings = scene.bleliza_lightmap
         col = layout.column(align=True)
         hidden = {"lamp_power_factor" if settings.lamp_power_mode == 'SET' else "lamp_power"}
+        if not settings.override_lamp_color:
+            hidden.add("lamp_color")
         for name in _LIGHTMAP_SETTINGS:
             if name not in hidden:
                 col.prop(settings, name)

@@ -216,7 +216,8 @@ Options:
   bake, also inside linked collections and collection instances, is baked as a
   temporary local copy. Mode **Set** gives every copy exactly Lamp Power; mode
   **Multiply** gives it its own power times Power Factor (a 0 W lamp stays
-  dark). Copies get Lamp Radius and keep their own color and spot shape, even with Emission
+  dark). Copies get Lamp Radius and keep their own spot shape and color; with
+  **Override Lamp Color** on they all get **Lamp Color** instead. This works even with Emission
   Only on. Useful when imported lamps have 0 W. Lamps left out by Limit to
   Collections or Light Range, disabled in renders or hidden in the viewport are
   skipped, and sun lamps are not changed. The original lamps add nothing, so
