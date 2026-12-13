@@ -138,6 +138,20 @@ assert dark.energy == 0.0
 dark.energy = 5000.0
 assert op(override_lamps=True, lamp_power=0.0, **common) == {'FINISHED'}
 assert brightness(bpy.data.images["Ground_Lightmap"]) < 1e-4
+# Multiply: the lamp's own power times the factor; factor 0 is dark.
+assert op(override_lamps=True, lamp_power_mode='MULTIPLY', lamp_power_factor=0.0,
+          **common) == {'FINISHED'}
+assert brightness(bpy.data.images["Ground_Lightmap"]) < 1e-4
+assert op(override_lamps=True, lamp_power_mode='MULTIPLY', lamp_power_factor=0.5,
+          **common) == {'FINISHED'}
+assert brightness(bpy.data.images["Ground_Lightmap"]) > 0.05
+# Override Lamp Color: a pure red lamp leaves green and blue dark.
+dark.color = (1.0, 1.0, 1.0)
+assert op(override_lamps=True, lamp_power=500.0, override_lamp_color=True,
+          lamp_color=(1.0, 0.0, 0.0), **common) == {'FINISHED'}
+px = bpy.data.images["Ground_Lightmap"].pixels[:]
+assert max(px[0::4]) > 0.05 and max(px[1::4]) < 1e-4 and max(px[2::4]) < 1e-4
+assert tuple(dark.color) == (1.0, 1.0, 1.0)
 assert not instancer.hide_render and dark.energy == 5000.0
 assert not any(c.name.endswith(" (bake)") for c in bpy.data.collections)
 assert "BleLIZA Lightmap Lamps (temporary)" not in bpy.data.collections

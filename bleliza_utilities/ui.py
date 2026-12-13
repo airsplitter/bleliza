@@ -113,8 +113,12 @@ class BLELIZA_PT_object_tools(bpy.types.Panel):
         layout.prop(scene, "bleliza_lightmap_target", text="Target")
         settings = scene.bleliza_lightmap
         col = layout.column(align=True)
+        hidden = {"lamp_power_factor" if settings.lamp_power_mode == 'SET' else "lamp_power"}
+        if not settings.override_lamp_color:
+            hidden.add("lamp_color")
         for name in _LIGHTMAP_SETTINGS:
-            col.prop(settings, name)
+            if name not in hidden:
+                col.prop(settings, name)
 
         box = layout.box()
         box.label(text="Limit to Collections (empty = whole scene):")

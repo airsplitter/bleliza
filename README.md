@@ -211,18 +211,22 @@ Options:
 - **Emission Only** (on): the world and all lamps are switched off during the
   bake, so only emissive materials light the target. Lamps inside collection
   instances or linked from another file cannot be switched off and still count.
-- **Override Lamps** (off), **Lamp Power** (100 W) and **Lamp Radius**: every
-  point, spot and area lamp in the bake, also inside linked collections and
-  collection instances, is baked as a temporary local copy with this power and
-  radius, keeping its own color and spot shape, even with Emission
+- **Override Lamps** (off), **Lamp Power Mode**, **Lamp Power** (100 W) or
+  **Power Factor**, and **Lamp Radius**: every point, spot and area lamp in the
+  bake, also inside linked collections and collection instances, is baked as a
+  temporary local copy. Mode **Set** gives every copy exactly Lamp Power; mode
+  **Multiply** gives it its own power times Power Factor (a 0 W lamp stays
+  dark). Copies get Lamp Radius and keep their own spot shape and color; with
+  **Override Lamp Color** on they all get **Lamp Color** instead. This works even with Emission
   Only on. Useful when imported lamps have 0 W. Lamps left out by Limit to
   Collections or Light Range, disabled in renders or hidden in the viewport are
   skipped, and sun lamps are not changed. The original lamps add nothing, so
-  every lamp shines with exactly this power: a collection instance that holds
+  every lamp shines with exactly the set or multiplied power: a collection instance that holds
   lamps is swapped during the bake for an instance of a local copy of its
   collection without them. Only a linked lamp placed directly in the scene
   (not in a collection instance) keeps its own power; the report says so.
-- **Emission Scale**: multiplies the emitted light. With Emission Only on, the
+- **Emission Scale**: multiplies the light of emissive materials only; lamps
+  are not affected (use Power Factor for those). With Emission Only on, the
   baked light itself is multiplied, which is the same thing and also covers
   materials in linked collections. With Emission Only off, every local
   material's emission strength is multiplied during the bake instead (linked

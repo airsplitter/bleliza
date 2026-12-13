@@ -3056,10 +3056,36 @@ _LIGHTMAP_SETTINGS = {
                     "are not changed",
         default=False,
     ),
+    "lamp_power_mode": bpy.props.EnumProperty(
+        name="Lamp Power Mode",
+        description="How Override Lamps sets the power of every lamp during the bake",
+        items=[
+            ('SET', "Set", "Every lamp gets exactly Lamp Power"),
+            ('MULTIPLY', "Multiply", "Every lamp's own power is multiplied by Power Factor"),
+        ],
+        default='SET',
+    ),
     "lamp_power": bpy.props.FloatProperty(
         name="Lamp Power",
-        description="Power of every lamp during the bake when Override Lamps is on",
+        description="Power of every lamp during the bake (Lamp Power Mode: Set)",
         default=100.0, min=0.0, soft_max=10000.0, unit='POWER',
+    ),
+    "lamp_power_factor": bpy.props.FloatProperty(
+        name="Power Factor",
+        description="Factor for each lamp's own power during the bake (Lamp Power Mode: "
+                    "Multiply). A lamp with 0 W stays dark",
+        default=1.0, min=0.0, soft_max=100.0,
+    ),
+    "override_lamp_color": bpy.props.BoolProperty(
+        name="Override Lamp Color",
+        description="Give every lamp copy the Lamp Color below during the bake; off "
+                    "keeps each lamp's own color",
+        default=False,
+    ),
+    "lamp_color": bpy.props.FloatVectorProperty(
+        name="Lamp Color", subtype='COLOR', size=3,
+        description="Color of every lamp during the bake when Override Lamp Color is on",
+        default=(1.0, 1.0, 1.0), min=0.0, max=1.0,
     ),
     "lamp_radius": bpy.props.FloatProperty(
         name="Lamp Radius",
@@ -3351,13 +3377,16 @@ def _lamp_instances(context, left_out):
     return lamps
 
 
-def _add_lamp_copies(scene, lamps, power, radius):
-    """Add local lamp copies in a temporary collection; return the collection."""
+def _add_lamp_copies(scene, lamps, power, factor, radius, color=None):
+    """Add local lamp copies in a temporary collection; return the collection.
+    Each copy gets power if it is not None, otherwise its own power x factor."""
     collection = bpy.data.collections.new(_LIGHTMAP_LAMP_COLLECTION)
     scene.collection.children.link(collection)
     for index, (light, matrix) in enumerate(lamps):
         data = light.copy()
-        data.energy = power
+        data.energy = power if power is not None else light.energy * factor
+        if color is not None:
+            data.color = color
         if data.type in {'POINT', 'SPOT'}:
             data.shadow_soft_size = radius
         obj = bpy.data.objects.new(f"BleLIZA Bake Lamp {index}", data)
@@ -3643,13 +3672,19 @@ class OBJECT_OT_bleliza_bake_emission_lightmap(bpy.types.Operator):
                         obj.hide_render = True
                         hidden_objects.append(obj)
             if self.override_lamps:
-                power = self.lamp_power
+                power, factor = None, self.lamp_power_factor
+                if self.lamp_power_mode == 'SET':
+                    power = self.lamp_power
                 if self.emission_only and self.emission_scale != 1.0:
                     # The baked light is multiplied by Emission Scale later;
                     # keep the lamps at the chosen power.
-                    power = power / self.emission_scale if self.emission_scale > 0 else 0.0
+                    undo = 1.0 / self.emission_scale if self.emission_scale > 0 else 0.0
+                    factor *= undo
+                    if power is not None:
+                        power *= undo
                 lamp_collection = _add_lamp_copies(
-                    scene, lamps, power, self.lamp_radius)
+                    scene, lamps, power, factor, self.lamp_radius,
+                    tuple(self.lamp_color) if self.override_lamp_color else None)
                 # The original lamps must not shine as well: collection
                 # instances that hold lamps are swapped for lamp-free copies.
                 copies = _LampFreeCopies(drop_suns=self.emission_only)
@@ -3756,7 +3791,10 @@ class OBJECT_OT_bleliza_bake_emission_lightmap(bpy.types.Operator):
             return {'CANCELLED'}
         details = f"{device}, {bake_seconds:.1f} s bake{denoised}"
         if self.override_lamps:
-            details += f", {baked_lamps} lamp(s) at {self.lamp_power:g} W"
+            if self.lamp_power_mode == 'SET':
+                details += f", {baked_lamps} lamp(s) at {self.lamp_power:g} W"
+            else:
+                details += f", {baked_lamps} lamp(s) at {self.lamp_power_factor:g}x power"
             stuck = [obj for obj in scene.objects
                      if obj.library is not None and _is_replaced_lamp(obj, self.emission_only)
                      and not obj.hide_render]
