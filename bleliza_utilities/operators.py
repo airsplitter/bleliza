@@ -11,6 +11,90 @@ from pathlib import Path
 from mathutils import Matrix, Quaternion, Vector
 
 
+# ─────────────────────────────────────────────────────────────────────────────
+# Scope shared by the "BleLIZA Material Parameters" operators: which objects
+# (and therefore which materials) an operation touches.
+# ─────────────────────────────────────────────────────────────────────────────
+
+MATERIAL_SCOPE_ITEMS = [
+    ('SELECTED', "Selected", "Only the selected mesh objects"),
+    ('COLLECTION', "Active Collection",
+     "Every mesh object in the active collection, including its child collections"),
+    ('SCENE', "Scene", "Every mesh object in the current scene"),
+]
+
+
+def _scope_property():
+    return bpy.props.EnumProperty(
+        name="Apply To",
+        description="Which objects this operation applies to",
+        items=MATERIAL_SCOPE_ITEMS,
+        default='SELECTED',
+    )
+
+
+def _scope_label(scope):
+    return {'SELECTED': "selected objects",
+            'COLLECTION': "the active collection",
+            'SCENE': "the scene"}.get(scope, "selected objects")
+
+
+def _scope_objects(context, scope, types=('MESH',)):
+    """Objects covered by *scope*; *types* limits object types (None = all)."""
+    if scope == 'SCENE':
+        candidates = context.scene.objects
+    elif scope == 'COLLECTION':
+        candidates = context.view_layer.active_layer_collection.collection.all_objects
+    else:
+        candidates = context.selected_objects
+    seen = set()
+    result = []
+    for obj in candidates:
+        if obj is None or (types and obj.type not in types):
+            continue
+        key = obj.as_pointer()
+        if key not in seen:
+            seen.add(key)
+            result.append(obj)
+    return result
+
+
+def _scope_material_owners(objects):
+    """Unique materials of *objects* in order, each with the first object using it."""
+    seen = set()
+    result = []
+    for obj in objects:
+        for slot in getattr(obj, "material_slots", ()):
+            mat = slot.material
+            if mat is None or mat.as_pointer() in seen:
+                continue
+            seen.add(mat.as_pointer())
+            result.append((mat, obj))
+    return result
+
+
+def _scope_materials(context, scope, types=('MESH',)):
+    return [mat for mat, _obj in
+            _scope_material_owners(_scope_objects(context, scope, types))]
+
+
+def _unique_meshes(objects):
+    """Objects with distinct mesh data (linked duplicates are processed once)."""
+    seen = set()
+    result = []
+    for obj in objects:
+        if obj.type != 'MESH' or obj.data.as_pointer() in seen:
+            continue
+        seen.add(obj.data.as_pointer())
+        result.append(obj)
+    return result
+
+
+def _ensure_object_mode(context):
+    if context.mode != 'OBJECT' and context.view_layer.objects.active is not None:
+        bpy.ops.object.mode_set(mode='OBJECT')
+
+
 def _clear_custom_normals(context, objects):
     """Remove the custom split normals layer from the meshes of objects.
 
@@ -1274,19 +1358,21 @@ def _create_detail_uv_for_material(mat, source_uv_name, scale_x, scale_y):
 class NODE_OT_create_preset_2020(bpy.types.Operator):
     bl_idname = "node.create_preset_2020"
     bl_label = "Create Node Preset 2020"
-    bl_description = "Creates image texture nodes with existing image values and arranges nodes in a preset layout for all materials"
+    bl_description = "Creates image texture nodes with existing image values and arranges nodes in a preset layout for all materials of the objects in scope"
     bl_options = {'REGISTER', 'UNDO'}
 
+    scope: _scope_property()
+
     def execute(self, context):
-        obj = context.object
-        if not obj or not obj.data.materials:
-            self.report({'WARNING'}, "Active object must have materials")
+        owners = _scope_material_owners(_scope_objects(context, self.scope))
+        if not owners:
+            self.report({'WARNING'}, f"No materials found on mesh objects in {_scope_label(self.scope)}")
             return {'CANCELLED'}
         
         materials_processed = 0
         
-        for mat in obj.data.materials:
-            if not mat or not mat.use_nodes:
+        for mat, obj in owners:
+            if not mat.use_nodes:
                 continue
             
             materials_processed += 1
@@ -1533,8 +1619,7 @@ class NODE_OT_create_preset_2020(bpy.types.Operator):
                 # Connect the Red channel from the Separate Color node to the Roughness input.
                 node_tree.links.new(separate_node.outputs["Red"], bsdf_node.inputs["Roughness"])
         
-            # Create a UV Map node
-            obj = context.object
+            # Create a UV Map node (UV name from the first object using this material)
             if hasattr(obj.data, "uv_layers") and obj.data.uv_layers:
                 first_uv = obj.data.uv_layers[0].name
             else:
@@ -1594,19 +1679,21 @@ class NODE_OT_create_preset_2020(bpy.types.Operator):
 class NODE_OT_create_preset_2024(bpy.types.Operator):
     bl_idname = "node.create_preset_2024"
     bl_label = "Create Node Preset 2024"
-    bl_description = "Creates image texture nodes with existing image values and arranges nodes in a preset layout for all materials"
+    bl_description = "Creates image texture nodes with existing image values and arranges nodes in a preset layout for all materials of the objects in scope"
     bl_options = {'REGISTER', 'UNDO'}
 
+    scope: _scope_property()
+
     def execute(self, context):
-        obj = context.object
-        if not obj or not obj.data.materials:
-            self.report({'WARNING'}, "Active object must have materials")
+        owners = _scope_material_owners(_scope_objects(context, self.scope))
+        if not owners:
+            self.report({'WARNING'}, f"No materials found on mesh objects in {_scope_label(self.scope)}")
             return {'CANCELLED'}
         
         materials_processed = 0
         
-        for mat in obj.data.materials:
-            if not mat or not mat.use_nodes:
+        for mat, obj in owners:
+            if not mat.use_nodes:
                 continue
             
             materials_processed += 1
@@ -1851,8 +1938,7 @@ class NODE_OT_create_preset_2024(bpy.types.Operator):
                 # Connect the Red channel from the Separate Color node to the Roughness input.
                 node_tree.links.new(separate_node.outputs["Red"], bsdf_node.inputs["Roughness"])
         
-            # Create a UV Map node
-            obj = context.object
+            # Create a UV Map node (UV name from the first object using this material)
             if hasattr(obj.data, "uv_layers") and obj.data.uv_layers:
                 first_uv = obj.data.uv_layers[0].name
             else:
@@ -1909,7 +1995,7 @@ class NODE_OT_add_emissive_from_dds(bpy.types.Operator):
     bl_idname = "node.add_emissive_from_dds"
     bl_label = "Add Emissive Texture from DDS"
     bl_description = (
-        "For each material on the active object: looks for a DDS emissive texture "
+        "For each material on the objects in scope: looks for a DDS emissive texture "
         "whose name matches the Base Color texture with an emissive suffix "
         "(_EMIS, _lm, _EMISSION or custom). Adds it as an Emissive Texture node "
         "connected to the Emission input, using the same UV map as Base Color."
@@ -1945,10 +2031,12 @@ class NODE_OT_add_emissive_from_dds(bpy.types.Operator):
         default="",
     )
 
+    scope: _scope_property()
+
     def execute(self, context):
-        obj = context.active_object
-        if not obj or not hasattr(obj.data, "materials") or not obj.data.materials:
-            self.report({'WARNING'}, "Active object has no materials.")
+        materials = _scope_materials(context, self.scope)
+        if not materials:
+            self.report({'WARNING'}, f"No materials found on mesh objects in {_scope_label(self.scope)}.")
             return {'CANCELLED'}
 
         # Build full suffix list: built-in + user extras
@@ -1959,8 +2047,8 @@ class NODE_OT_add_emissive_from_dds(bpy.types.Operator):
         skipped = 0
         not_found = 0
 
-        for mat in obj.data.materials:
-            if not mat or not mat.use_nodes:
+        for mat in materials:
+            if not mat.use_nodes:
                 skipped += 1
                 continue
 
@@ -2102,8 +2190,13 @@ class NODE_OT_add_emissive_from_dds(bpy.types.Operator):
 class NODE_OT_replace_textures_script(bpy.types.Operator):
     bl_idname = "object.replace_textures_with_dds"
     bl_label = "Replace Textures with DDS"
-    bl_description = "Replaces all PNG/JPG image textures with corresponding DDS files"
+    bl_description = (
+        "Replaces PNG/JPG image textures with the matching DDS files from the "
+        "'dds' folder next to the .blend file's folder, in the materials of the objects in scope"
+    )
     bl_options = {'REGISTER', 'UNDO'}
+
+    scope: _scope_property()
 
     def execute(self, context):
         blend_file_dir = bpy.path.abspath('//')
@@ -2115,63 +2208,77 @@ class NODE_OT_replace_textures_script(bpy.types.Operator):
         # It handles names like "texture.png", "texture.png.001", "texture.jpg.other_suffix".
         regex = re.compile(r'(.+?)\.(png|jpg|jpeg)\b(.*)', re.IGNORECASE)
 
-        # Iterate through all images in the .blend file
-        for image in bpy.data.images:
-            if image is None or not image.name:
-                continue
+        materials = _scope_materials(context, self.scope)
+        if not materials:
+            self.report({'WARNING'}, f"No materials found on mesh objects in {_scope_label(self.scope)}.")
+            return {'CANCELLED'}
 
-            # Check if the image name matches our pattern
+        replacements = {}  # old image pointer -> new image (or None if no DDS)
+
+        def dds_for(image):
+            key = image.as_pointer()
+            if key in replacements:
+                return replacements[key]
+            new_image = None
             match = regex.match(image.name)
             if match:
-                # The base name is the first captured group
-                base_name = match.group(1)
-                dds_filename = base_name + ".dds"
+                dds_filename = match.group(1) + ".dds"
                 dds_file_path = os.path.join(path_to_dds_files, dds_filename)
-
-                # Check if the DDS file exists on the disk
                 if os.path.exists(dds_file_path):
                     try:
-                        # Load the new DDS image and replace the old one
                         new_image = bpy.data.images.load(filepath=dds_file_path, check_existing=True)
-
-                        # Update the image in all materials that use it
-                        for material in bpy.data.materials:
-                            if material.use_nodes:
-                                for node in material.node_tree.nodes:
-                                    if node.type == 'TEX_IMAGE' and node.image == image:
-                                        node.image = new_image
-                                        print(f"Replaced {image.name} with {dds_filename} in material: {material.name}")
-                        
-                        # Update the image in any old-style textures
-                        for texture in bpy.data.textures:
-                            if texture.type == 'IMAGE' and texture.image == image:
-                                texture.image = new_image
-                                print(f"Replaced {image.name} with {dds_filename} in texture: {texture.name}")
-
                     except Exception as e:
                         print(f"Error loading {dds_filename}: {e}")
                 else:
                     print(f"DDS file not found for {image.name}: {dds_file_path}")
-        
-        self.report({'INFO'}, "Texture images successfully changed to .dds!")
+            replacements[key] = new_image
+            return new_image
+
+        replaced = 0
+        for material in materials:
+            if not material.use_nodes:
+                continue
+            for node in material.node_tree.nodes:
+                if node.type != 'TEX_IMAGE' or node.image is None:
+                    continue
+                new_image = dds_for(node.image)
+                if new_image is not None and new_image != node.image:
+                    print(f"Replaced {node.image.name} with {new_image.name} in material: {material.name}")
+                    node.image = new_image
+                    replaced += 1
+
+        # Old-style textures are not tied to objects: only touch them scene-wide.
+        if self.scope == 'SCENE':
+            for texture in bpy.data.textures:
+                if texture.type == 'IMAGE' and texture.image is not None:
+                    new_image = dds_for(texture.image)
+                    if new_image is not None and new_image != texture.image:
+                        print(f"Replaced {texture.image.name} with {new_image.name} in texture: {texture.name}")
+                        texture.image = new_image
+                        replaced += 1
+
+        self.report({'INFO'}, f"Replaced {replaced} texture image(s) with .dds in "
+                              f"{len(materials)} material(s) of {_scope_label(self.scope)}.")
         return {'FINISHED'}
 
 class NODE_OT_remove_empty_textures_nodes_script(bpy.types.Operator):
     bl_idname = "object.remove_empty_textures_nodes"
     bl_label = "Remove empty textures nodes"
-    bl_description = "Removes all unused image texture nodes from all materials of the selected object"
+    bl_description = "Removes all unused image texture nodes from all materials of the objects in scope"
     bl_options = {'REGISTER', 'UNDO'}
 
+    scope: _scope_property()
+
     def execute(self, context):
-        obj = context.object
-        if not obj or not obj.data.materials:
-            self.report({'WARNING'}, "Active object must have materials")
+        materials = _scope_materials(context, self.scope)
+        if not materials:
+            self.report({'WARNING'}, f"No materials found on mesh objects in {_scope_label(self.scope)}")
             return {'CANCELLED'}
         
         removed_nodes_count = 0
 
-        for mat in obj.data.materials:
-            if not mat or not mat.use_nodes:
+        for mat in materials:
+            if not mat.use_nodes:
                 continue
 
             nodes = mat.node_tree.nodes
@@ -2202,14 +2309,19 @@ class NODE_OT_remove_empty_textures_nodes_script(bpy.types.Operator):
                 nodes.remove(node)
                 removed_nodes_count += 1
 
-        self.report({'INFO'}, f"Removed {removed_nodes_count} empty or unused nodes from selected object.")
+        self.report({'INFO'}, f"Removed {removed_nodes_count} empty or unused nodes from {len(materials)} material(s) of {_scope_label(self.scope)}.")
         return {'FINISHED'}
 
 class NODE_OT_create_and_assign_materials(bpy.types.Operator):
     bl_idname = "object.create_and_assign_materials"
     bl_label = "Create and Assign Materials"
-    bl_description = "Creates materials and assigns them to the faces of a grid from DDS textures"
+    bl_description = (
+        "Creates materials from DDS textures and assigns them to the faces of a grid; "
+        "applies to every mesh object in scope with exactly Columns x Rows faces"
+    )
     bl_options = {'REGISTER', 'UNDO'}
+
+    scope: _scope_property()
 
     grid_columns: bpy.props.IntProperty(
         name="Columns",
@@ -2251,43 +2363,12 @@ class NODE_OT_create_and_assign_materials(bpy.types.Operator):
         default=""
     )
 
-    def execute(self, context):
-        # --- Configuration ---
-        columns = self.grid_columns
-        rows = self.grid_rows
-        TOTAL_FACES = columns * rows
-        # Note: `tex_folder` can be absolute or Blender-relative ("//...").
-        # Always resolve it with `bpy.path.abspath()` before joining filenames.
-        texture_folder_abs = bpy.path.abspath(self.tex_folder)
-        tex_ext = self.tex_ext if self.tex_ext.startswith(".") else f".{self.tex_ext}"
+    def _assign_grid(self, obj, columns, texture_folder_abs, tex_ext, missing_textures):
+        """Replace *obj*'s material slots with one tile material per grid face."""
+        print(f"Starting material creation and assignment for {len(obj.data.polygons)} faces of '{obj.name}'...")
 
-        # 1. Check for a selected object
-        obj = context.object
-        if not obj or obj.type != 'MESH':
-            self.report({'ERROR'}, "Please select a MESH object (the subdivided plane).")
-            return {'CANCELLED'}
-
-        # Check if we are in Edit mode, switch to Object mode temporarily
-        if context.view_layer.objects.active and context.view_layer.objects.active.mode == 'EDIT':
-            bpy.ops.object.mode_set(mode='OBJECT')
-
-        # Check the number of faces
-        if len(obj.data.polygons) != TOTAL_FACES:
-            self.report({'ERROR'}, f"Selected object must have exactly {TOTAL_FACES} faces (a {columns}x{rows} grid). It has {len(obj.data.polygons)}.")
-            return {'CANCELLED'}
-
-        print(f"Starting material creation and assignment for {TOTAL_FACES} faces...")
-
-        # Clear existing materials slots on the object
-        # We can't iterate and remove directly efficiently, so we use the operator
-        bpy.ops.object.material_slot_remove_unused() # Optional cleanup
-        
-        # More robust way to remove all slots
-        while obj.material_slots:
-            bpy.context.object.active_material_index = 0
-            bpy.ops.object.material_slot_remove()
-
-        missing_textures = []
+        # Remove all existing material slots of the grid mesh
+        obj.data.materials.clear()
 
         # Create and assign materials
         # Sort faces so counting starts at the top-left tile, then goes right,
@@ -2392,6 +2473,35 @@ class NODE_OT_create_and_assign_materials(bpy.types.Operator):
             # If the DDS is raw data, uncomment the line below:
             # tex_image.image.colorspace_settings.name = 'Non-Color'
 
+    def execute(self, context):
+        # --- Configuration ---
+        columns = self.grid_columns
+        rows = self.grid_rows
+        TOTAL_FACES = columns * rows
+        # Note: `tex_folder` can be absolute or Blender-relative ("//...").
+        # Always resolve it with `bpy.path.abspath()` before joining filenames.
+        texture_folder_abs = bpy.path.abspath(self.tex_folder)
+        tex_ext = self.tex_ext if self.tex_ext.startswith(".") else f".{self.tex_ext}"
+
+        # 1. Collect the grid objects in scope
+        candidates = _unique_meshes(_scope_objects(context, self.scope))
+        if not candidates:
+            self.report({'ERROR'}, f"No mesh objects in {_scope_label(self.scope)} (the subdivided plane).")
+            return {'CANCELLED'}
+
+        grids = [o for o in candidates if len(o.data.polygons) == TOTAL_FACES]
+        wrong = [o for o in candidates if len(o.data.polygons) != TOTAL_FACES]
+        if not grids:
+            self.report({'ERROR'}, f"No mesh object in {_scope_label(self.scope)} has exactly {TOTAL_FACES} faces "
+                                   f"(a {columns}x{rows} grid).")
+            return {'CANCELLED'}
+
+        _ensure_object_mode(context)
+
+        missing_textures = []
+        for obj in grids:
+            self._assign_grid(obj, columns, texture_folder_abs, tex_ext, missing_textures)
+
         if missing_textures:
             print("--- Create & Assign Materials: missing texture summary ---")
             print(f"Resolved texture folder: {texture_folder_abs}")
@@ -2413,7 +2523,8 @@ class NODE_OT_create_and_assign_materials(bpy.types.Operator):
                 f"Missing {len(missing_textures)} texture(s). Check the console. Folder: {texture_folder_abs}",
             )
         else:
-            self.report({'INFO'}, "Materials created and assigned successfully.")
+            self.report({'INFO'}, f"Materials created and assigned on {len(grids)} grid object(s)"
+                                  + (f"; {len(wrong)} object(s) without {TOTAL_FACES} faces skipped." if wrong else "."))
         return {'FINISHED'}
 
 class NODE_OT_snap_islands_to_terrain(bpy.types.Operator):
@@ -2644,22 +2755,20 @@ class OBJECT_OT_bleliza_set_custom_property(bpy.types.Operator):
 class NODE_OT_set_texture_extend(bpy.types.Operator):
     bl_idname = "node.set_texture_extend"
     bl_label = "Set Image Extension to Extend"
-    bl_description = "Sets the extension mode of all image texture nodes in the active object's materials to 'EXTEND'"
+    bl_description = "Sets the extension mode of all image texture nodes in the materials of the objects in scope to 'EXTEND'"
     bl_options = {'REGISTER', 'UNDO'}
 
+    scope: _scope_property()
+
     def execute(self, context):
-        obj = context.active_object
-        if not obj:
-            self.report({'ERROR'}, "No active object.")
+        materials = _scope_materials(context, self.scope)
+        if not materials:
+            self.report({'WARNING'}, f"No materials found on mesh objects in {_scope_label(self.scope)}.")
             return {'CANCELLED'}
-        
-        # Ensure Object Mode (optional but safer as per script)
-        if obj.mode != 'OBJECT':
-            bpy.ops.object.mode_set(mode='OBJECT')
 
         count = 0
-        for material in obj.data.materials:
-            if material and material.use_nodes:
+        for material in materials:
+            if material.use_nodes:
                 for node in material.node_tree.nodes:
                     if node.type == 'TEX_IMAGE':
                         node.extension = 'EXTEND'
@@ -2668,75 +2777,83 @@ class NODE_OT_set_texture_extend(bpy.types.Operator):
         self.report({'INFO'}, f"Set extension to EXTEND for {count} texture nodes.")
         return {'FINISHED'}
 
+def _face_islands(faces, connected):
+    """Group *faces* into edge-connected islands; *connected(face)* filters neighbours."""
+    visited = set()
+    islands = []
+    for face in faces:
+        if face.index in visited:
+            continue
+        visited.add(face.index)
+        group = [face]
+        stack = [face]
+        while stack:
+            current = stack.pop()
+            for edge in current.edges:
+                for linked_face in edge.link_faces:
+                    if linked_face.index not in visited and connected(linked_face):
+                        visited.add(linked_face.index)
+                        group.append(linked_face)
+                        stack.append(linked_face)
+        islands.append(group)
+    return islands
+
+
 class NODE_OT_assign_random_materials_islands(bpy.types.Operator):
     bl_idname = "mesh.assign_random_materials_islands"
     bl_label = "Assign Random Materials to Islands"
-    bl_description = "Assigns a random material index to each connected face group (island)"
+    bl_description = (
+        "Assigns a random material slot to each connected face group (island) "
+        "of every mesh object in scope"
+    )
     bl_options = {'REGISTER', 'UNDO'}
 
+    scope: _scope_property()
+
     def execute(self, context):
-        obj = context.active_object
-        if not obj or obj.type != 'MESH':
-            self.report({'ERROR'}, "No mesh object selected.")
-            return {'CANCELLED'}
-        
-        # Check materials
-        num_materials = len(obj.material_slots)
-        if num_materials == 0:
-            self.report({'WARNING'}, "No materials assigned to object.")
+        objects = _unique_meshes(_scope_objects(context, self.scope))
+        if not objects:
+            self.report({'ERROR'}, f"No mesh objects in {_scope_label(self.scope)}.")
             return {'CANCELLED'}
 
-        # Ensure Object Mode initially
-        if obj.mode != 'OBJECT':
-            bpy.ops.object.mode_set(mode='OBJECT')
-        
-        # Switch to Edit Mode to get BMesh
-        bpy.ops.object.mode_set(mode='EDIT')
-        
-        bm = bmesh.from_edit_mesh(obj.data)
-        bm.faces.ensure_lookup_table()
-        
-        # Deselect all
-        for face in bm.faces:
-            face.select = False
-        
-        visited = set()
-        face_groups = []
+        _ensure_object_mode(context)
 
-        # Find islands
-        for face in bm.faces:
-            if face.index in visited:
+        islands_total = 0
+        done = 0
+        no_materials = 0
+        for obj in objects:
+            num_materials = len(obj.material_slots)
+            if num_materials == 0:
+                no_materials += 1
                 continue
-            group = set()
-            stack = [face]
-            while stack:
-                f = stack.pop()
-                if f.index in visited:
-                    continue
-                visited.add(f.index)
-                group.add(f)
-                for e in f.edges:
-                    for linked_face in e.link_faces:
-                        if linked_face.index not in visited:
-                            stack.append(linked_face)
-            face_groups.append(group)
-        
-        # Assign random materials
-        for group in face_groups:
-            mat_index = random.randint(0, num_materials - 1)
-            for face in group:
-                face.material_index = mat_index
-        
-        bmesh.update_edit_mesh(obj.data, loop_triangles=False, destructive=False)
-        bpy.ops.object.mode_set(mode='OBJECT')
-        
-        self.report({'INFO'}, f"Assigned materials to {len(face_groups)} islands.")
+            bm = bmesh.new()
+            bm.from_mesh(obj.data)
+            bm.faces.ensure_lookup_table()
+            islands = _face_islands(bm.faces, lambda _face: True)
+            for group in islands:
+                mat_index = random.randint(0, num_materials - 1)
+                for face in group:
+                    face.material_index = mat_index
+            bm.to_mesh(obj.data)
+            bm.free()
+            obj.data.update()
+            islands_total += len(islands)
+            done += 1
+
+        if not done:
+            self.report({'WARNING'}, "No materials assigned to the mesh objects in scope.")
+            return {'CANCELLED'}
+        self.report({'INFO'}, f"Assigned materials to {islands_total} islands on {done} object(s)"
+                              + (f"; {no_materials} object(s) without materials skipped." if no_materials else "."))
         return {'FINISHED'}
 
 class NODE_OT_assign_random_materials_selected_islands(bpy.types.Operator):
     bl_idname = "mesh.assign_random_materials_selected_islands"
     bl_label = "Assign Random Materials to Selected Islands"
-    bl_description = "Assigns random materials (filtered by name) to connected components of selected faces"
+    bl_description = (
+        "Assigns random materials (filtered by name) to connected components of the "
+        "selected faces of every mesh object in scope"
+    )
     bl_options = {'REGISTER', 'UNDO'}
 
     material_name_filter: bpy.props.StringProperty(
@@ -2745,15 +2862,13 @@ class NODE_OT_assign_random_materials_selected_islands(bpy.types.Operator):
         default="roof"
     )
 
-    def execute(self, context):
-        obj = context.active_object
-        if not obj or obj.type != 'MESH':
-            self.report({'ERROR'}, "Please select a mesh object.")
-            return {'CANCELLED'}
+    scope: _scope_property()
 
-        # Ensure Edit Mode
-        if context.mode != 'EDIT_MESH':
-            bpy.ops.object.mode_set(mode='EDIT')
+    def execute(self, context):
+        objects = _unique_meshes(_scope_objects(context, self.scope))
+        if not objects:
+            self.report({'ERROR'}, f"No mesh objects in {_scope_label(self.scope)}.")
+            return {'CANCELLED'}
 
         # Filter materials
         filter_str = self.material_name_filter.lower()
@@ -2763,78 +2878,67 @@ class NODE_OT_assign_random_materials_selected_islands(bpy.types.Operator):
             self.report({'WARNING'}, f"No materials matching '{self.material_name_filter}' found.")
             return {'CANCELLED'}
 
-        bm = bmesh.from_edit_mesh(obj.data)
-        bm.faces.ensure_lookup_table()
+        # Leave Edit Mode so the face selection is written to the meshes, work
+        # on the mesh data directly, then return to Edit Mode if we were there.
+        was_edit = context.mode == 'EDIT_MESH'
+        _ensure_object_mode(context)
 
-        selected_faces = [f for f in bm.faces if f.select]
-
-        if not selected_faces:
-            self.report({'INFO'}, "No faces selected.")
-            return {'CANCELLED'}
-
-        # Ensure material slots exist
-        for mat in roof_materials:
-            if obj.data.materials.find(mat.name) == -1:
-                obj.data.materials.append(mat)
-
-        visited_faces = set()
         count = 0
-
-        for face in selected_faces:
-            if face in visited_faces:
+        objects_done = 0
+        for obj in objects:
+            bm = bmesh.new()
+            bm.from_mesh(obj.data)
+            bm.faces.ensure_lookup_table()
+            selected_faces = [f for f in bm.faces if f.select]
+            if not selected_faces:
+                bm.free()
                 continue
 
-            # Connected component
-            connected_component = set()
-            queue = [face]
-            visited_faces.add(face)
-            connected_component.add(face)
+            # Ensure material slots exist
+            for mat in roof_materials:
+                if obj.data.materials.find(mat.name) == -1:
+                    obj.data.materials.append(mat)
 
-            while queue:
-                current_face = queue.pop(0)
-                for edge in current_face.edges:
-                    for linked_face in edge.link_faces:
-                        # Must be selected and not visited
-                        if linked_face.select and linked_face not in visited_faces:
-                            queue.append(linked_face)
-                            visited_faces.add(linked_face)
-                            connected_component.add(linked_face)
+            for component in _face_islands(selected_faces, lambda face: face.select):
+                chosen_material = random.choice(roof_materials)
+                material_index = obj.data.materials.find(chosen_material.name)
+                if material_index != -1:
+                    for f in component:
+                        f.material_index = material_index
+                count += 1
 
-            # Assign random material
-            chosen_material = random.choice(roof_materials)
-            material_index = obj.data.materials.find(chosen_material.name)
-            
-            if material_index != -1:
-                for f in connected_component:
-                    f.material_index = material_index
-            
-            count += 1
+            bm.to_mesh(obj.data)
+            bm.free()
+            obj.data.update()
+            objects_done += 1
 
-        bmesh.update_edit_mesh(obj.data)
-        self.report({'INFO'}, f"Assigned materials to {count} connected components.")
+        if was_edit:
+            bpy.ops.object.mode_set(mode='EDIT')
+
+        if not objects_done:
+            self.report({'INFO'}, f"No faces selected on the mesh objects in {_scope_label(self.scope)}.")
+            return {'CANCELLED'}
+        self.report({'INFO'}, f"Assigned materials to {count} connected components on {objects_done} object(s).")
         return {'FINISHED'}
 
 class NODE_OT_set_materials_to_sat(bpy.types.Operator):
     bl_idname = "node.set_materials_to_sat"
     bl_label = "Set materials to SAT"
-    bl_description = "Set material properties of all materials of the selected object to SAT"
+    bl_description = "Set material properties of all materials of the objects in scope to SAT"
     bl_options = {'REGISTER', 'UNDO'}
 
+    scope: _scope_property()
+
     def execute(self, context):
-        obj = context.active_object
-        
-        if not obj or obj.type != 'MESH':
-            self.report({'ERROR'}, "Please select a MESH object.")
-            return {'CANCELLED'}
-            
-        if not obj.data.materials:
-            self.report({'WARNING'}, f"Selected object '{obj.name}' has no material slots.")
+        materials = _scope_materials(context, self.scope)
+        if not materials:
+            self.report({'WARNING'}, f"No materials found on mesh objects in {_scope_label(self.scope)}.")
             return {'CANCELLED'}
 
         modified_count = 0
         
-        for material in obj.data.materials:
-            if not material or not material.use_nodes:
+        for material in materials:
+            if not material.use_nodes:
                 continue
                 
             nodes = material.node_tree.nodes
@@ -2872,29 +2976,27 @@ class NODE_OT_bake_mapping_to_detail_uv(bpy.types.Operator):
     bl_idname = "node.bake_mapping_to_detail_uv"
     bl_label = "Bake Mapping Node to Detail UV"
     bl_description = (
-        "For every material on the selected object: if a Mapping node exists in the shader, "
+        "For every material on the objects in scope: if a Mapping node exists in the shader, "
         "its scale is baked into a new '<UVMap>_Detail' UV layer (copy of the default UV map "
         "with the scale applied). The Mapping node is then deleted and replaced by a UV Map "
         "shader node that points to the new Detail UV layer."
     )
     bl_options = {'REGISTER', 'UNDO'}
 
+    scope: _scope_property()
+
     def execute(self, context):
-        obj = context.active_object
-        if not obj or obj.type != 'MESH':
-            self.report({'ERROR'}, "Please select a MESH object.")
+        owners = _scope_material_owners(_scope_objects(context, self.scope))
+        if not owners:
+            self.report({'WARNING'}, f"No materials found on mesh objects in {_scope_label(self.scope)}.")
             return {'CANCELLED'}
 
-        if not obj.data.materials:
-            self.report({'WARNING'}, f"Selected object '{obj.name}' has no materials.")
-            return {'CANCELLED'}
-
-        mesh = obj.data
         processed_count = 0
         skipped_count = 0
 
-        for mat in obj.data.materials:
-            if not mat or not mat.use_nodes:
+        for mat, obj in owners:
+            mesh = obj.data
+            if not mat.use_nodes:
                 skipped_count += 1
                 continue
 
@@ -2962,7 +3064,7 @@ class NODE_OT_bake_mapping_to_detail_uv(bpy.types.Operator):
             processed_count += 1
 
         if processed_count == 0:
-            self.report({'INFO'}, "No Mapping nodes found in any material of this object.")
+            self.report({'INFO'}, f"No Mapping nodes found in any material of {_scope_label(self.scope)}.")
         else:
             self.report(
                 {'INFO'},
@@ -3843,16 +3945,18 @@ class OBJECT_OT_remove_non_aliza_custom_props(bpy.types.Operator):
     bl_idname = "object.remove_non_aliza_custom_props"
     bl_label = "Remove Non-ALIZA Custom Properties (Objects)"
     bl_description = (
-        "Removes all custom properties from every object in the scene "
+        "Removes all custom properties from every object in scope (any object type) "
         "whose property name does NOT contain 'aliza' (case-insensitive)"
     )
     bl_options = {'REGISTER', 'UNDO'}
+
+    scope: _scope_property()
 
     def execute(self, context):
         removed_count = 0
         objects_affected = 0
 
-        for obj in bpy.data.objects:
+        for obj in _scope_objects(context, self.scope, types=None):
             keys_to_remove = [
                 key for key in obj.keys()
                 if "aliza" not in key.lower()
@@ -3866,7 +3970,7 @@ class OBJECT_OT_remove_non_aliza_custom_props(bpy.types.Operator):
         self.report(
             {'INFO'},
             f"Removed {removed_count} non-ALIZA custom propert{'y' if removed_count == 1 else 'ies'} "
-            f"from {objects_affected} object{'s' if objects_affected != 1 else ''}.",
+            f"from {objects_affected} object{'s' if objects_affected != 1 else ''} in {_scope_label(self.scope)}.",
         )
         return {'FINISHED'}
 
@@ -3875,36 +3979,32 @@ class OBJECT_OT_remove_non_aliza_material_custom_props(bpy.types.Operator):
     bl_idname = "object.remove_non_aliza_material_custom_props"
     bl_label = "Remove Non-ALIZA Custom Properties (Materials)"
     bl_description = (
-        "Removes all custom properties from every material used by any object in the scene "
+        "Removes all custom properties from every material used by an object in scope "
         "whose property name does NOT contain 'aliza' (case-insensitive)"
     )
     bl_options = {'REGISTER', 'UNDO'}
+
+    scope: _scope_property()
 
     def execute(self, context):
         removed_count = 0
         materials_affected = 0
 
-        visited = set()
-        for obj in bpy.data.objects:
-            for slot in obj.material_slots:
-                mat = slot.material
-                if mat is None or mat.name in visited:
-                    continue
-                visited.add(mat.name)
-                keys_to_remove = [
-                    key for key in mat.keys()
-                    if "aliza" not in key.lower()
-                ]
-                if keys_to_remove:
-                    materials_affected += 1
-                    for key in keys_to_remove:
-                        del mat[key]
-                        removed_count += 1
+        for mat in _scope_materials(context, self.scope, types=None):
+            keys_to_remove = [
+                key for key in mat.keys()
+                if "aliza" not in key.lower()
+            ]
+            if keys_to_remove:
+                materials_affected += 1
+                for key in keys_to_remove:
+                    del mat[key]
+                    removed_count += 1
 
         self.report(
             {'INFO'},
             f"Removed {removed_count} non-ALIZA custom propert{'y' if removed_count == 1 else 'ies'} "
-            f"from {materials_affected} material{'s' if materials_affected != 1 else ''}.",
+            f"from {materials_affected} material{'s' if materials_affected != 1 else ''} in {_scope_label(self.scope)}.",
         )
         return {'FINISHED'}
 
@@ -4043,10 +4143,13 @@ class OBJECT_OT_merge_duplicate_materials(bpy.types.Operator):
     bl_idname = "object.merge_duplicate_materials"
     bl_label = "Merge Duplicate Materials"
     bl_description = (
-        "Scans all objects in the scene for materials that use the same image textures, "
-        "asks for confirmation, then merges duplicates into one material named after the albedo texture"
+        "Scans the objects in scope for materials that use the same image textures, "
+        "asks for confirmation, then merges duplicates into one material named after the albedo texture "
+        "and joins objects in scope that share a material within the same collection"
     )
     bl_options = {'REGISTER', 'UNDO'}
+
+    scope: _scope_property()
 
     # ── helpers ──────────────────────────────────────────────────────────────
 
@@ -4109,20 +4212,14 @@ class OBJECT_OT_merge_duplicate_materials(bpy.types.Operator):
 
         return None
 
-    def _find_duplicate_groups(self):
-        """Collect all materials used in the scene and group duplicates.
+    def _find_duplicate_groups(self, objects):
+        """Collect all materials used by *objects* and group duplicates.
 
         Returns a list of lists – each inner list contains two or more
         bpy.types.Material objects that share the same image texture set.
         """
-        all_mats = set()
-        for obj in bpy.data.objects:
-            for slot in obj.material_slots:
-                if slot.material:
-                    all_mats.add(slot.material)
-
         sig_map = {}
-        for mat in all_mats:
+        for mat, _obj in _scope_material_owners(objects):
             sig = self._material_image_signature(mat)
             if sig is None:
                 continue
@@ -4186,13 +4283,13 @@ class OBJECT_OT_merge_duplicate_materials(bpy.types.Operator):
         return active
 
     @staticmethod
-    def _build_col_join_map():
+    def _build_col_join_map(objects):
         """Return a dict: material → { collection → [mesh objects] }
-        for every material that is used by 2+ mesh objects in the same collection.
+        for every material that is used by 2+ of *objects* in the same collection.
         Only entries with at least one collection containing 2+ objects are kept.
         """
         mat_col_map = {}  # mat → { col → [obj, ...] }
-        for obj in bpy.data.objects:
+        for obj in objects:
             if obj.type != 'MESH':
                 continue
             seen_mats = set()
@@ -4215,11 +4312,13 @@ class OBJECT_OT_merge_duplicate_materials(bpy.types.Operator):
     # ── Blender operator interface ────────────────────────────────────────────
 
     def invoke(self, context, event):
-        dup_groups = self._find_duplicate_groups()
-        join_map = self._build_col_join_map()
+        objects = _scope_objects(context, self.scope)
+        dup_groups = self._find_duplicate_groups(objects)
+        join_map = self._build_col_join_map(objects)
 
         if not dup_groups and not join_map:
-            self.report({'INFO'}, "No duplicate materials and no same-collection objects to join found.")
+            self.report({'INFO'}, "No duplicate materials and no same-collection objects to join found "
+                                  f"in {_scope_label(self.scope)}.")
             return {'CANCELLED'}
 
         print("=" * 60)
@@ -4249,7 +4348,8 @@ class OBJECT_OT_merge_duplicate_materials(bpy.types.Operator):
         return context.window_manager.invoke_confirm(self, event)
 
     def execute(self, context):
-        dup_groups = self._find_duplicate_groups()
+        objects = _scope_objects(context, self.scope)
+        dup_groups = self._find_duplicate_groups(objects)
 
         merged_slots = 0
         removed_mats = 0
@@ -4267,9 +4367,10 @@ class OBJECT_OT_merge_duplicate_materials(bpy.types.Operator):
                 if new_name:
                     winner.name = new_name
 
-            # Re-point every material slot that uses a loser to the winner
+            # Re-point every material slot in scope that uses a loser to the winner
+            # (losers still used outside the scope are kept).
             loser_set = set(losers)
-            for obj in bpy.data.objects:
+            for obj in objects:
                 for slot in obj.material_slots:
                     if slot.material in loser_set:
                         slot.material = winner
@@ -4284,7 +4385,7 @@ class OBJECT_OT_merge_duplicate_materials(bpy.types.Operator):
         # ── Step 2: join same-collection objects that share ANY material ─────
         # Re-build the join map after the merge so newly unified materials are
         # also picked up.
-        join_map = self._build_col_join_map()
+        join_map = self._build_col_join_map(objects)
         joins_done = 0
 
         for mat, col_dict in join_map.items():
@@ -4325,21 +4426,43 @@ class OBJECT_OT_merge_duplicate_materials(bpy.types.Operator):
 class OBJECT_OT_remove_unused_materials(bpy.types.Operator):
     bl_idname = "object.remove_unused_materials"
     bl_label = "Remove Unused Materials"
-    bl_description = "Removes material slots that are not assigned to any face on the selected object"
+    bl_description = "Removes material slots that are not assigned to any face on the mesh objects in scope"
     bl_options = {'REGISTER', 'UNDO'}
 
+    scope: _scope_property()
+
     def execute(self, context):
-        obj = context.active_object
-        if not obj or obj.type != 'MESH':
-            self.report({'ERROR'}, "Please select a mesh object.")
+        objects = _scope_objects(context, self.scope)
+        if not objects:
+            self.report({'ERROR'}, f"No mesh objects in {_scope_label(self.scope)}.")
             return {'CANCELLED'}
-        
-        # Ensure Object Mode
-        if obj.mode != 'OBJECT':
-            bpy.ops.object.mode_set(mode='OBJECT')
-        
-        # Use built-in operator
-        bpy.ops.object.material_slot_remove_unused()
-        
-        self.report({'INFO'}, "Unused materials removed.")
+
+        _ensure_object_mode(context)
+
+        # material_slot_remove_unused works on the view layer's selection, so
+        # run it on one object at a time and restore the selection afterwards.
+        view_layer = context.view_layer
+        selected = list(context.selected_objects)
+        active = view_layer.objects.active
+        removed = 0
+        try:
+            for obj in objects:
+                if view_layer.objects.get(obj.name) is None:
+                    continue
+                for other in context.selected_objects:
+                    other.select_set(False)
+                obj.select_set(True)
+                view_layer.objects.active = obj
+                before = len(obj.material_slots)
+                bpy.ops.object.material_slot_remove_unused()
+                removed += before - len(obj.material_slots)
+        finally:
+            for other in context.selected_objects:
+                other.select_set(False)
+            for other in selected:
+                other.select_set(True)
+            view_layer.objects.active = active
+
+        self.report({'INFO'}, f"Removed {removed} unused material slot(s) from "
+                              f"{len(objects)} object(s) in {_scope_label(self.scope)}.")
         return {'FINISHED'}

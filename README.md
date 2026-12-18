@@ -20,6 +20,25 @@ selected mesh objects, like Blender's *Mesh Data > Clear Custom Split Normals
 Data* but for the whole selection at once. Shared mesh data is cleared once;
 non-mesh and linked read-only objects are skipped. Works in Object and Edit Mode.
 
+## Material Parameters: Apply To
+
+Every button in **Material Properties > BleLIZA Material Parameters** (including
+the Texture Preset and Create Materials subpanels) follows the **Apply To**
+switch at the top of the panel:
+
+- **Selected** (default): only the selected mesh objects and their materials.
+- **Active Collection**: every mesh object in the active collection (the one
+  highlighted in the Outliner), including its child collections.
+- **Scene**: every mesh object in the current scene.
+
+A material shared with an object outside the scope is still changed, since it
+is one material. Merge Duplicate Materials only re-points and joins objects in
+scope, and keeps a duplicate that objects outside the scope still use. Remove
+Non-ALIZA Custom Props from Objects covers every object type in scope (empties
+too). Replace Textures updates old-style image textures only in Scene mode.
+Create & Assign Materials runs on every mesh in scope that has exactly
+Columns x Rows faces and skips the others.
+
 ### Batch cleanup of many .blend files
 
 `scripts/batch_clean_normals.py` runs the same merge by distance, reset vectors

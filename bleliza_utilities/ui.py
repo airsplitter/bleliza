@@ -2,6 +2,14 @@ import bpy
 from .operators import _LIGHTMAP_SETTINGS
 
 # Custom parent panel to group our tools
+def _scoped(layout, idname, text, scene):
+    """Add a Material Parameters operator button that follows the scope switch."""
+    op = layout.operator(idname, text=text)
+    op.scope = scene.bleliza_mat_scope
+    return op
+
+
+# Custom parent panel to group our tools
 class BLELIZA_MATERIAL_PT_parent(bpy.types.Panel):
     bl_label = "BleLIZA Material Parameters"
     bl_idname = "BLELIZA_MATERIAL_PT_parent"
@@ -11,14 +19,20 @@ class BLELIZA_MATERIAL_PT_parent(bpy.types.Panel):
     
     def draw(self, context):
         layout = self.layout
+        scene = context.scene
+
+        layout.label(text="Apply To:")
+        layout.row().prop(scene, "bleliza_mat_scope", expand=True)
+        layout.separator()
+
         layout.label(text="Material Tools:")
-        layout.operator("object.remove_unused_materials", text="Remove Unused Materials from Object")
-        layout.operator("object.merge_duplicate_materials", text="Merge Duplicate Materials (Scene-wide)")
+        _scoped(layout, "object.remove_unused_materials", "Remove Unused Materials", scene)
+        _scoped(layout, "object.merge_duplicate_materials", "Merge Duplicate Materials", scene)
 
         layout.separator()
-        layout.label(text="Custom Properties (Scene-wide):")
-        layout.operator("object.remove_non_aliza_custom_props", text="Remove Non-ALIZA Custom Props from All Objects")
-        layout.operator("object.remove_non_aliza_material_custom_props", text="Remove Non-ALIZA Custom Props from All Materials")
+        layout.label(text="Custom Properties:")
+        _scoped(layout, "object.remove_non_aliza_custom_props", "Remove Non-ALIZA Custom Props from Objects", scene)
+        _scoped(layout, "object.remove_non_aliza_material_custom_props", "Remove Non-ALIZA Custom Props from Materials", scene)
 
 # Panel nested inside our custom parent panel
 class MATERIAL_PT_texture_preset_panel(bpy.types.Panel):
@@ -31,29 +45,28 @@ class MATERIAL_PT_texture_preset_panel(bpy.types.Panel):
 
     def draw(self, context):
         layout = self.layout
-        layout.operator("node.create_preset_2020", text="Generate ALIZA Texture Preset from MSFS2020 Shader Mess ;-)")
-        layout.operator("node.create_preset_2024", text="Generate ALIZA Texture Preset from MSFS2024 Shader Mess ;-)")
+        scene = context.scene
+        _scoped(layout, "node.create_preset_2020", "Generate ALIZA Texture Preset from MSFS2020 Shader Mess ;-)", scene)
+        _scoped(layout, "node.create_preset_2024", "Generate ALIZA Texture Preset from MSFS2024 Shader Mess ;-)", scene)
 
         layout.separator()
         layout.label(text="Add Emissive Texture (already converted materials):")
-        scene = context.scene
         layout.prop(scene, "bleliza_emis_extra_suffixes", text="Extra Suffixes")
-        op_emis = layout.operator("node.add_emissive_from_dds", text="Add Emissive from DDS")
+        op_emis = _scoped(layout, "node.add_emissive_from_dds", "Add Emissive from DDS", scene)
         op_emis.extra_suffixes = scene.bleliza_emis_extra_suffixes
 
         layout.separator()
-        layout.operator("object.replace_textures_with_dds", text="Replace Texures")
-        layout.operator("object.remove_empty_textures_nodes", text="Remove empty textures nodes")
-        layout.operator("node.set_texture_extend", text="Set Texture Extension to EXTEND")
-        layout.operator("mesh.assign_random_materials_islands", text="Assign Random Materials to Islands")
-        layout.operator("node.set_materials_to_sat", text="Set materials to SAT")
-        layout.operator("node.bake_mapping_to_detail_uv", text="Bake Mapping Node → Detail UV")
+        _scoped(layout, "object.replace_textures_with_dds", "Replace Textures", scene)
+        _scoped(layout, "object.remove_empty_textures_nodes", "Remove empty textures nodes", scene)
+        _scoped(layout, "node.set_texture_extend", "Set Texture Extension to EXTEND", scene)
+        _scoped(layout, "mesh.assign_random_materials_islands", "Assign Random Materials to Islands", scene)
+        _scoped(layout, "node.set_materials_to_sat", "Set materials to SAT", scene)
+        _scoped(layout, "node.bake_mapping_to_detail_uv", "Bake Mapping Node → Detail UV", scene)
         
         layout.separator()
         layout.label(text="Materials Filter:")
-        scene = context.scene
         layout.prop(scene, "bleliza_mat_filter", text="Filter")
-        op_roof = layout.operator("mesh.assign_random_materials_selected_islands", text="Assign Filtered Materials to Selected Islands")
+        op_roof = _scoped(layout, "mesh.assign_random_materials_selected_islands", "Assign Filtered Materials to Selected Islands", scene)
         op_roof.material_name_filter = scene.bleliza_mat_filter
 
 # Panel for creating materials
@@ -82,7 +95,7 @@ class MATERIAL_PT_create_materials_panel(bpy.types.Panel):
         col.prop(scene, "bleliza_tex_ext", text="Extension")
         
         col.separator()
-        op = col.operator("object.create_and_assign_materials", text="Create & Assign Materials")
+        op = _scoped(col, "object.create_and_assign_materials", "Create & Assign Materials", scene)
         op.grid_columns = scene.bleliza_cols
         op.grid_rows = scene.bleliza_rows
         op.mat_prefix = scene.bleliza_mat_prefix
@@ -164,7 +177,8 @@ class BLELIZA_PT_object_tools(bpy.types.Panel):
         
         layout.separator()
         layout.label(text="Custom Properties (Scene-wide):")
-        layout.operator("object.remove_non_aliza_custom_props", text="Remove Non-ALIZA Custom Props from All Objects")
+        layout.operator("object.remove_non_aliza_custom_props",
+                        text="Remove Non-ALIZA Custom Props from All Objects").scope = 'SCENE'
         layout.separator()
         layout.label(text="Custom Properties:")
         

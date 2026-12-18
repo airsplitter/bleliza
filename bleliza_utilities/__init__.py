@@ -1,7 +1,7 @@
 bl_info = {
     "name": "BleLIZA",
     "author": "Christoph Maschowski",
-    "version": (1, 23),
+    "version": (1, 24),
     "blender": (2, 80, 0),
     "location": "Material Properties > My Material Tools",
     "description": "Adds image texture slots, materials generation and generates a node preset layout for ALIZA",
@@ -112,6 +112,13 @@ def register():
         description="Terrain object to snap to"
     )
     
+    bpy.types.Scene.bleliza_mat_scope = bpy.props.EnumProperty(
+        name="Apply To",
+        description="Which objects the BleLIZA Material Parameters operations apply to",
+        items=operators.MATERIAL_SCOPE_ITEMS,
+        default='SELECTED',
+    )
+
     bpy.types.Scene.bleliza_mat_filter = bpy.props.StringProperty(
         name="Materials Filter",
         description="Filter string for materials (e.g. 'roof')",
@@ -160,6 +167,7 @@ def unregister():
     del bpy.types.Scene.bleliza_tex_name_prefix
     del bpy.types.Scene.bleliza_tex_name_suffix
     del bpy.types.Scene.bleliza_terrain_obj
+    del bpy.types.Scene.bleliza_mat_scope
     del bpy.types.Scene.bleliza_mat_filter
     del bpy.types.Scene.bleliza_flat_threshold
     del bpy.types.Scene.bleliza_emis_extra_suffixes
